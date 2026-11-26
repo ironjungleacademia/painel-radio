@@ -606,9 +606,29 @@ function chaveMusica(nome, artista) {
   return (nome || '').trim().toLowerCase() + '|' + (artista || '').trim().toLowerCase();
 }
 
+let enviandoDesde = 0;
+const falhasEnvioPorPedido = {}; // id do primeiro pedido do grupo -> quantas vezes falhou ao enviar
+
+// Envia uma faixa para a fila real da Spotify e devolve o status HTTP (sem esconder o motivo da falha)
+async function enfileirarNaSpotify(uri) {
+  try {
+    const ctrl = new AbortController();
+    const t = setTimeout(() => ctrl.abort(), 15000);
+    const res = await fetch('https://api.spotify.com/v1/me/player/queue?uri=' + encodeURIComponent(uri), {
+      method: 'POST', headers: { 'Authorization': 'Bearer ' + accessToken }, signal: ctrl.signal
+    });
+    clearTimeout(t);
+    if (res.status === 401) { const r = await refreshToken(); if (r) return enfileirarNaSpotify(uri); return { ok: false, status: 401 }; }
+    return { ok: res.ok, status: res.status };
+  } catch (e) { return { ok: false, status: 0 }; }
+}
+
 async function enviarPedidosParaFila() {
+  // se uma rodada anterior travou (rede/Supabase sem resposta), libera depois de 60s
+  if (enviandoPedidos && Date.now() - enviandoDesde > 60000) enviandoPedidos = false;
   if (enviandoPedidos) return; // evita rodadas sobrepostas
   enviandoPedidos = true;
+  enviandoDesde = Date.now();
   try {
     const { data: pendentes, error } = await supabaseClient
       .from('pedidos')
@@ -695,12 +715,18 @@ async function enviarPedidosParaFila() {
       if (jaEnviadosRecentemente.has(chaveProxima)) return; // já tem música de aluno esperando
     }
 
-    const grupo = aEnviar[0]; // a mais votada (empate: quem pediu primeiro)
-    const primeiro = grupo[0]; // quem votou primeiro — a versão/álbum dele é a que vai tocar
-    const idsGrupo = grupo.map(p => p.id);
-    const uri = 'spotify:track:' + primeiro.spotify_track_id;
-    const resultado = await spotifyFetch('/me/player/queue?uri=' + encodeURIComponent(uri), 'POST');
-    if (resultado !== null) {
+    // Tenta em ordem de votos. Se a mais votada falhar (faixa indisponível, por exemplo),
+    // tenta a próxima — assim uma música com problema não trava todas as outras.
+    const falhadosNestaRodada = [];
+    for (const grupo of aEnviar) {
+      const primeiro = grupo[0]; // quem votou primeiro — a versão/álbum dele é a que vai tocar
+      const idsGrupo = grupo.map(p => p.id);
+      const r = await enfileirarNaSpotify('spotify:track:' + primeiro.spotify_track_id);
+      if (!r.ok) {
+        console.warn('Falha ao enviar à fila:', primeiro.musica_nome, '— status', r.status);
+        falhadosNestaRodada.push({ grupo, status: r.status });
+        continue;
+      }
       ultimoEnvioFila = Date.now();
       const { error: erroUpdate } = await supabaseClient
         .from('pedidos')
@@ -714,6 +740,17 @@ async function enviarPedidosParaFila() {
         showToast(`🎵 Enviado à fila: ${primeiro.musica_nome}${votos > 1 ? ' (' + votos + ' votos)' : ''}`, 'success');
         publicarFilaAtual(); // atualiza a fila que os alunos veem sem esperar o próximo ciclo de 10s
       }
+      // Como outra música entrou na fila, as que falharam antes dela têm problema próprio:
+      // depois de 2 falhas elas saem da votação (status "falhou") para não ficarem presas.
+      for (const f of falhadosNestaRodada) {
+        const id0 = f.grupo[0].id;
+        falhasEnvioPorPedido[id0] = (falhasEnvioPorPedido[id0] || 0) + 1;
+        if (falhasEnvioPorPedido[id0] >= 2) {
+          await supabaseClient.from('pedidos').update({ status: 'falhou' }).in('id', f.grupo.map(p => p.id));
+          showToast('⚠️ Não foi possível enviar à fila: ' + f.grupo[0].musica_nome, 'error');
+        }
+      }
+      return; // uma música por vez
     }
   } finally {
     enviandoPedidos = false;
