@@ -607,6 +607,32 @@ function chaveMusica(nome, artista) {
 }
 
 let enviandoDesde = 0;
+
+// Relógio que roda em um Web Worker: o navegador reduz a frequência dos timers normais
+// quando a aba fica em segundo plano (ex: painel aberto atrás de outra janela), o que
+// fazia o envio perder a janela de 10s. Timers de Worker não sofrem essa redução.
+function criarTickerSemPausa(fn, ms) {
+  try {
+    const blob = new Blob(['setInterval(function(){postMessage(1)},' + ms + ')'], { type: 'application/javascript' });
+    const w = new Worker(URL.createObjectURL(blob));
+    w.onmessage = fn;
+    return w;
+  } catch (e) { return setInterval(fn, ms); }
+}
+
+// Linha de status embaixo da música atual: mostra o que o envio de pedidos está fazendo
+function statusEnvioFila(texto) {
+  let el = document.getElementById('statusEnvioFila');
+  if (!el) {
+    const ref = document.getElementById('npFill');
+    if (!ref || !ref.parentElement) return;
+    el = document.createElement('div');
+    el.id = 'statusEnvioFila';
+    el.style.cssText = 'font-size:12px;color:var(--text-dim);margin-top:8px;line-height:1.4';
+    ref.parentElement.insertAdjacentElement('afterend', el);
+  }
+  el.textContent = texto || '';
+}
 const falhasEnvioPorPedido = {}; // id do primeiro pedido do grupo -> quantas vezes falhou ao enviar
 
 // Envia uma faixa para a fila real da Spotify e devolve o status HTTP (sem esconder o motivo da falha)
@@ -636,7 +662,7 @@ async function enviarPedidosParaFila() {
       .eq('status', 'pendente')
       .order('criado_em', { ascending: true });
 
-    if (error || !pendentes || pendentes.length === 0) return;
+    if (error || !pendentes || pendentes.length === 0) { if (!error) statusEnvioFila(''); return; }
 
     // Agrupa pedidos da MESMA música (nome + artista, ignorando qual álbum/versão
     // específica cada aluno escolheu) e ordena por mais votada primeiro; empate
@@ -685,9 +711,18 @@ async function enviarPedidosParaFila() {
     // Nada é processado (nem enviado, nem somado a uma música já na fila) antes disso.
     // Só envia para a fila real quando faltarem 10 segundos ou menos para a música
     // atual acabar — até lá os pedidos continuam em "Concorrendo" somando votos.
-    if (restanteTrackMs !== null) {
-      const resta = restantePausado ? restanteTrackMs : restanteTrackMs - (Date.now() - restanteMedidoEm);
-      if (resta > 10000) return;
+    const estadoPlayer = await spotifyFetch('/me/player'); // leitura nova: não depende do polling da tela
+    if (estadoPlayer === null) { statusEnvioFila('⚠️ ' + restantes.length + ' pedido(s) em espera — sem resposta da Spotify'); return; }
+    if (estadoPlayer.item && estadoPlayer.item.duration_ms) {
+      const resta = estadoPlayer.item.duration_ms - (estadoPlayer.progress_ms || 0);
+      if (!estadoPlayer.is_playing && resta > 10000) {
+        statusEnvioFila('⏸ ' + restantes.length + ' pedido(s) em espera — Spotify pausado');
+        return;
+      }
+      if (resta > 10000) {
+        statusEnvioFila('⏳ ' + restantes.length + ' pedido(s) em espera — envio quando faltarem 10s (faltam ' + Math.round(resta / 1000) + 's)');
+        return;
+      }
     }
 
     const filaSpotify = await spotifyFetch('/me/player/queue');
@@ -712,7 +747,7 @@ async function enviarPedidosParaFila() {
     const proximaFila = (filaSpotify.queue || [])[0];
     if (proximaFila) {
       const chaveProxima = chaveMusica(proximaFila.name, nomeArtistasTrack(proximaFila));
-      if (jaEnviadosRecentemente.has(chaveProxima)) return; // já tem música de aluno esperando
+      if (jaEnviadosRecentemente.has(chaveProxima)) { statusEnvioFila('⏳ Já há uma música de aluno esperando na fila'); return; } // já tem música de aluno esperando
     }
 
     // Tenta em ordem de votos. Se a mais votada falhar (faixa indisponível, por exemplo),
@@ -724,6 +759,7 @@ async function enviarPedidosParaFila() {
       const r = await enfileirarNaSpotify('spotify:track:' + primeiro.spotify_track_id);
       if (!r.ok) {
         console.warn('Falha ao enviar à fila:', primeiro.musica_nome, '— status', r.status);
+        statusEnvioFila('⚠️ Falha ao enviar "' + primeiro.musica_nome + '" à fila (status ' + r.status + ')');
         falhadosNestaRodada.push({ grupo, status: r.status });
         continue;
       }
@@ -738,6 +774,7 @@ async function enviarPedidosParaFila() {
       } else {
         const votos = grupo.length;
         showToast(`🎵 Enviado à fila: ${primeiro.musica_nome}${votos > 1 ? ' (' + votos + ' votos)' : ''}`, 'success');
+        statusEnvioFila('✅ Enviado à fila: ' + primeiro.musica_nome);
         publicarFilaAtual(); // atualiza a fila que os alunos veem sem esperar o próximo ciclo de 10s
       }
       // Como outra música entrou na fila, as que falharam antes dela têm problema próprio:
@@ -984,7 +1021,7 @@ async function checkAuth() {
     salvarTokenCatalogoNoSupabase();
     setInterval(salvarTokenCatalogoNoSupabase, 50 * 60 * 1000); // renova a cada 50 min
     enviarPedidosParaFila();
-    setInterval(enviarPedidosParaFila, 5 * 1000); // checa pedidos dos alunos a cada 5s (o mais rápido viável)
+    criarTickerSemPausa(enviarPedidosParaFila, 5 * 1000); // checa pedidos dos alunos a cada 5s, mesmo com a aba em segundo plano
     publicarFilaAtual();
     setInterval(publicarFilaAtual, 10 * 1000); // publica a fila real da Spotify para os alunos verem
     iniciarEscutaPresenca();
