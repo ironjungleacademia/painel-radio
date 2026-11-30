@@ -674,7 +674,28 @@ async function pedirDoHistorico(trackId, nome, artista, capa) {
 }
 
 // Lógica compartilhada de inserir um pedido — usada tanto pela busca quanto pelo histórico
+let enviandoPedidoAgora = false;
 async function enviarPedido(trackId, musicaNome, artistaNome, genero, capa) {
+  // Trava contra cliques seguidos em várias músicas: só um pedido por vez é processado
+  // e, antes de gravar, a regra é conferida de novo no banco (e não só na tela).
+  if (enviandoPedidoAgora) return false;
+  enviandoPedidoAgora = true;
+  podeVotarAgora = false;
+  try {
+    await verificarStatusVotacao();
+    if (!podeVotarAgora) {
+      showToast('⏳ Aguarde sua vez na fila!', 'error');
+      return false;
+    }
+    podeVotarAgora = false; // os botões já ficam bloqueados enquanto o pedido é gravado
+    renderizarResultados(ultimosResultados);
+    return await gravarPedido(trackId, musicaNome, artistaNome, genero, capa);
+  } finally {
+    enviandoPedidoAgora = false;
+  }
+}
+
+async function gravarPedido(trackId, musicaNome, artistaNome, genero, capa) {
   const nome = currentUser.user_metadata?.full_name || currentUser.email || 'Aluno';
   const foto = currentUser.user_metadata?.avatar_url || currentUser.user_metadata?.picture || null;
   const { error } = await supabaseClient.from('pedidos').insert([{
@@ -692,6 +713,7 @@ async function enviarPedido(trackId, musicaNome, artistaNome, genero, capa) {
 
   if (error) {
     showToast('❌ Erro ao enviar pedido', 'error');
+    await verificarStatusVotacao(); // devolve o botão se o pedido não foi gravado
     return false;
   }
   showToast('✅ Pedido enviado! Sua música entrou na fila.', 'success');
