@@ -728,7 +728,7 @@ async function carregarVotacaoPendente() {
   const el = document.getElementById('votacaoList');
   const { data, error } = await supabaseClient
     .from('pedidos')
-    .select('spotify_track_id,musica_nome,artista_nome,capa,criado_em')
+    .select('spotify_track_id,musica_nome,artista_nome,capa,criado_em,aluno_nome')
     .eq('status', 'pendente')
     .order('criado_em', { ascending: true });
 
@@ -740,15 +740,16 @@ async function carregarVotacaoPendente() {
   const grupos = {};
   data.forEach(p => {
     const chave = chaveMusica(p.musica_nome, p.artista_nome);
-    if (!grupos[chave]) grupos[chave] = { ...p, votos: 0 }; // primeiro voto define nome/capa exibidos
+    if (!grupos[chave]) grupos[chave] = { ...p, votos: 0, nomes: [] }; // primeiro voto define nome/capa exibidos
     grupos[chave].votos++;
+    grupos[chave].nomes.push(p.aluno_nome || 'Aluno');
   });
   const ranking = Object.values(grupos).sort((a, b) => {
     if (b.votos !== a.votos) return b.votos - a.votos;
     return new Date(a.criado_em) - new Date(b.criado_em);
   });
 
-  itensPedirVotacao = ranking.map(t => ({ id: t.spotify_track_id, nome: t.musica_nome, artista: t.artista_nome, capa: t.capa || '' }));
+  itensPedirVotacao = ranking.map(t => ({ id: t.spotify_track_id, nome: t.musica_nome, artista: t.artista_nome, capa: t.capa || '', votantes: t.nomes }));
   el.innerHTML = ranking.map((t, i) => `
     <div class="queue-item">
       <div class="queue-pos">${i + 1}</div>
@@ -757,7 +758,7 @@ async function carregarVotacaoPendente() {
         <div class="queue-name">${t.musica_nome}</div>
         <div class="queue-meta">${t.artista_nome}</div>
       </div>
-      <div class="voto-badge">🗳️ ${t.votos}</div>
+      <div class="voto-badge" style="cursor:pointer" onclick="mostrarVotantesConcorrendo(${i})" title="Toque para ver quem votou">🗳️ ${t.votos} voto${t.votos > 1 ? 's' : ''}</div>
       <button class="pedir-btn" ${podeVotarAgora ? '' : 'disabled'} onclick="pedirDaLista('votacao', ${i})">+ Pedir</button>
     </div>`).join('');
 }
@@ -907,6 +908,12 @@ async function reagir(tipo) {
     }]);
   }
   await carregarFila();
+}
+
+function mostrarVotantesConcorrendo(i) {
+  const t = itensPedirVotacao[i];
+  if (!t || !t.votantes || t.votantes.length === 0) return;
+  showToast('🗳️ ' + t.votantes.join(', '), '');
 }
 
 function mostrarVotantes(chave) {
