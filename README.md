@@ -22,6 +22,7 @@ Tudo é front-end estático (HTML + JavaScript puro, sem build), hospedado no **
 - [Biblioteca de áudios](#biblioteca-de-áudios)
 - [Armazenamento local e backup](#armazenamento-local-e-backup)
 - [Versionamento](#versionamento)
+- [Testes](#testes)
 - [⚠️ Segurança — leia antes de publicar](#️-segurança--leia-antes-de-publicar)
 - [Solução de problemas](#solução-de-problemas)
 - [Roadmap sugerido](#roadmap-sugerido)
@@ -321,12 +322,54 @@ A versão em uso aparece:
 
 Mesmo se o passo 2 for esquecido, o aviso de atualização ainda aparece (ele compara o arquivo inteiro), mas o número exibido não muda e fica impossível saber qual versão está rodando.
 
+Antes de publicar uma mudança na lógica da fila, rode os [testes](#testes).
+
 ### Histórico de versões
 
 | Versão | Data | Mudanças |
 |--------|------|----------|
 | 2.2 | 01/12/2026 | Correção do atraso das músicas votadas: envio aos 30 s finais (15 s se o primeiro voto chega dentro da janela), música votada que estava mais à frente na playlist passa a ser enfileirada, envio antes de pulos (⏭/🚫/👎), resgate nos primeiros 12 s, pedido de música que já tocou volta a concorrer. Versão visível e aviso de atualização nas duas páginas. |
 | 2.1 | — | Versão anterior (sem registro de mudanças). |
+
+---
+
+## Testes
+
+A pasta [`testes/`](testes/) tem um simulador da fila de pedidos. Ele roda o JavaScript **real** do `index.html` com um **Spotify e um Supabase falsos** (playlist simulada, votos em memória, relógio acelerado). **Não acessa a internet nem mexe em produção** — nada é enviado ao Spotify nem ao banco de verdade.
+
+Precisa do [Node.js](https://nodejs.org/) 18 ou mais novo. Na raiz do repositório:
+
+```bash
+node testes/cenarios.js
+```
+
+O comando mostra, para cada cenário, a sequência de músicas que tocou e quando cada pedido foi enviado, e termina com um resumo (`12/12 cenários passaram`). Sai com erro (código 1) se algum falhar.
+
+Para comparar com uma versão antiga do git:
+
+```bash
+git show <commit>:index.html > /tmp/index-antigo.html
+node testes/cenarios.js /tmp/index-antigo.html index.html
+```
+
+| Cenário | O que confere |
+|---------|---------------|
+| 1 | Voto antes dos 30 s finais toca logo em seguida. |
+| 2 | Várias votadas tocam em ordem de votos, sem playlist no meio. |
+| 3 | Empate: vale a pedida primeiro. |
+| 4 | Votada que está mais à frente na playlist é enfileirada, e a repetição é pulada. |
+| 5 | 1º voto dentro dos 30 s finais espera até 15 s para juntar votos. |
+| 6 | Voto com 5 s restantes e crossfade: o resgate pula a música da playlist. |
+| 7 | Voto no último segundo (limitação conhecida: pode tocar uma música da playlist antes). |
+| 8 | ⏭ com voto esperando: entra a votada. |
+| 9 | Spotify sem resposta nos 30 s finais: o resgate corrige na música seguinte. |
+| 10 | Voto feito depois que a música da playlist começou não a corta. |
+| 11 | Pedir de novo uma música que já tocou funciona. |
+| 12 | ⏮ com voto esperando não corta a música voltada. |
+
+**Limites da simulação:** não há atraso de rede (na academia o resgate leva ~2–5 s, não ~0 s), e o comportamento do Spotify (fila, pré-carregamento, crossfade) é imitado de forma simplificada. Spots e o aviso de nova versão não são testados. A confirmação final continua sendo um teste rápido no painel da academia.
+
+Para criar um cenário novo, copie um dos existentes em `testes/cenarios.js`: os eventos (`voto`, botões, falhas) disparam quando a condição sobre o Spotify simulado é atingida (`tocando('p1', 60)` = Playlist 01 aos 60 s; `faltando('p1', 5)` = 5 s para acabar), e `ok` confere a sequência de músicas que tocou.
 
 ---
 
