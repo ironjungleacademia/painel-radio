@@ -187,12 +187,25 @@ Tabelas utilizadas pelo código (o schema SQL **não está versionado** neste re
 
 ## Como funciona a fila de pedidos
 
-1. Alunos gravam pedidos em `pedidos` (votos da mesma música/artista são agrupados).
-2. O painel busca os pendentes, descarta duplicatas já enviadas recentemente e escolhe a **mais votada**.
-3. Como a fila do Spotify **não permite reordenar**, a música só é enviada quando a fila real do Spotify permite, respeitando um intervalo mínimo entre envios (8 s) e **só com o Spotify tocando**.
-4. Envia via `POST /me/player/queue`, marca o pedido como `enviado` e, quando a faixa toca, como `tocado` (liberando o aluno para pedir de novo).
-5. Falhas são marcadas como `falhou`; o status é exibido no painel.
-6. O painel publica a **fila atual** em `config` para os alunos verem em `votar.html`.
+1. Alunos gravam pedidos em `pedidos` (votos da mesma música/artista são agrupados) e eles aparecem em **"Concorrendo para tocar"**.
+2. O painel checa a cada **2 s**. Quando faltam **30 s** (`JANELA_ENVIO_MS`) para a música atual acabar, escolhe a **mais votada** (empate: a pedida primeiro). Se **nenhum voto existia** quando os 30 s finais começaram, o painel espera até faltarem **15 s** (`ENVIO_TARDIO_MS`) para juntar os votos que chegarem nesse meio-tempo, e então envia a mais votada.
+3. Como a fila do Spotify **não permite reordenar**, só **uma** música de aluno é enviada por faixa. Votos que chegam depois disso disputam a vez seguinte.
+4. Se a votada já está tocando ou é a **próxima** da fila, o voto só é contabilizado. Se ela aparece **mais à frente na playlist**, é enfileirada mesmo assim, para tocar logo; quando a playlist chegar na cópia dela, o painel **pula a repetição** automaticamente.
+5. Pedidos de uma música já enviada que **ainda não tocou** só somam voto; se ela **já tocou**, um pedido novo entra na disputa normalmente.
+6. Envia via `POST /me/player/queue`, marca o pedido como `enviado` e, quando a faixa toca, preenche `tocado_em` (liberando o aluno para pedir de novo).
+7. Falhas são marcadas como `falhou`; o status é exibido no painel, abaixo da música atual.
+8. O painel publica a **fila atual** em `config` para os alunos verem em `votar.html`.
+
+**Pulos (⏭, 🚫, 👎 e repetição da playlist):** antes de pular, o painel envia a mais votada à fila, para que ela — e não a próxima da playlist — entre depois do pulo.
+
+**Resgate:** se uma música **não votada** começar a tocar enquanto havia votada esperando (envio que chegou tarde, rede que falhou na janela, voto nos últimos segundos), o painel a pula nos primeiros **12 s** (`INICIO_FAIXA_MS`) e a votada entra no lugar. Não há resgate:
+- para votos feitos **depois** que a música atual começou (esses esperam a janela normal);
+- por 30 s depois de usar o ⏮ (voltar) no painel;
+- enquanto um spot está tocando.
+
+> Atenção: com votos esperando, uma música escolhida **direto no app do Spotify** do computador também é pulada pelo resgate. Para tocar algo manualmente, faça isso quando não houver pedidos concorrendo.
+>
+> Para ajustar a antecedência do envio, mude `JANELA_ENVIO_MS` em `index.html` (valores menores que ~15 s voltam a arriscar que o Spotify já tenha escolhido a próxima faixa, principalmente com **Crossfade** ligado).
 
 ---
 

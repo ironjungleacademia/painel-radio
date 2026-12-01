@@ -608,6 +608,71 @@ function chaveMusica(nome, artista) {
 
 let enviandoDesde = 0;
 
+// Quanto antes do fim da música atual o pedido mais votado é enviado à fila real.
+// Votos que chegarem depois disso disputam a vez seguinte.
+const JANELA_ENVIO_MS = 30 * 1000;
+// Quando o primeiro voto só chega DENTRO da janela, o envio espera até faltar isto,
+// para juntar votos (senão o primeiro voto da janela levaria sem disputa).
+const ENVIO_TARDIO_MS = 15 * 1000;
+let envioFeitoDuranteTrackId = null; // faixa que estava tocando quando a última música de aluno foi enviada
+
+// RESGATE: se uma música NÃO votada começar a tocar enquanto há votada esperando, ela é
+// pulada nos primeiros INICIO_FAIXA_MS e a votada entra no lugar.
+const INICIO_FAIXA_MS = 12 * 1000;
+let ultimaFaixaResgatada = null; // evita tentar o resgate mais de uma vez na mesma faixa
+let resgateDesligadoAte = 0;     // o ⏮ (voltar) desliga o resgate por um tempo, senão a música voltada seria pulada
+let duracaoTrackMs = null;       // duração da faixa atual, medida no último polling
+
+// Última música de aluno enviada à fila real; zerada quando ela começa a tocar.
+// Enquanto existir, o resgate continua de olho mesmo sem votos novos concorrendo.
+let ultimaVotadaEnviada = null; // { chave, trackId, em }
+const pedidoVistoEm = new Map();  // id do pedido -> quando este painel o viu pela primeira vez
+
+async function pularFaixaNaoVotada(item) {
+  ultimaFaixaResgatada = item.id; // uma vez por faixa
+  showToast('⏭ Pulando "' + item.name + '" — tem música votada pelos alunos esperando', 'success');
+  statusEnvioFila('⏭ Pulando música não votada — a votada entra agora');
+  await spotifyFetch('/me/player/next', 'POST');
+  // A faixa pulada não conta para o intervalo entre spots (se o polling já tinha contado).
+  if (lastTrackId === item.id && songCount > 0) {
+    songCount--;
+    localStorage.setItem('ij_songCount', songCount);
+    const el = document.getElementById('songCounter');
+    if (el) el.textContent = songCount;
+  }
+  setTimeout(fetchCurrentTrack, 800);
+}
+
+// Antes de qualquer pulo (⏭, 🚫, 👎, repetição da playlist), manda a mais votada para a
+// fila — senão quem entra depois do pulo é a próxima da playlist.
+async function enviarVotadaAntesDoPulo() {
+  const limite = Date.now() + 6000;
+  while (enviandoPedidos && Date.now() < limite) await wait(200); // espera a rodada em andamento
+  try { await enviarPedidosParaFila({ forcar: true }); } catch (e) { console.error(e); }
+}
+
+// Músicas votadas que também estavam mais à frente na playlist e foram enfileiradas
+// para tocar logo. Quando a playlist chegar na cópia delas, a repetição é pulada.
+const musicasDuplicadasDaPlaylist = []; // { chaves: Set, tocou: bool, criadoEm: ms }
+
+function pularRepeticaoDaPlaylist(track) {
+  const agora = Date.now();
+  for (let i = musicasDuplicadasDaPlaylist.length - 1; i >= 0; i--) {
+    if (agora - musicasDuplicadasDaPlaylist[i].criadoEm > 3 * 60 * 60 * 1000) musicasDuplicadasDaPlaylist.splice(i, 1);
+  }
+  const chave = chaveMusica(track.name, (track.artists || []).map(a => a.name).join(', '));
+  const idx = musicasDuplicadasDaPlaylist.findIndex(d => d.chaves.has(chave));
+  if (idx === -1) return false;
+  const dup = musicasDuplicadasDaPlaylist[idx];
+  if (!dup.tocou) { dup.tocou = true; return false; } // primeira vez = a execução pedida pelos alunos
+  musicasDuplicadasDaPlaylist.splice(idx, 1);
+  if (ultimaFaixaResgatada === track.id) return true; // o resgate já está pulando esta faixa
+  ultimaFaixaResgatada = track.id; // impede o resgate de pular de novo a mesma faixa
+  showToast('⏭ Pulando repetição: "' + track.name + '" já tocou por pedido dos alunos', 'success');
+  spotifyNext();
+  return true;
+}
+
 // Relógio que roda em um Web Worker: o navegador reduz a frequência dos timers normais
 // quando a aba fica em segundo plano (ex: painel aberto atrás de outra janela), o que
 // fazia o envio perder a janela de 10s. Timers de Worker não sofrem essa redução.
@@ -649,7 +714,11 @@ async function enfileirarNaSpotify(uri) {
   } catch (e) { return { ok: false, status: 0 }; }
 }
 
-async function enviarPedidosParaFila() {
+async function enviarPedidosParaFila(opcoes) {
+  // forcar: usado logo antes de pular a música atual (⏭, 🚫, 👎) — envia a mais votada
+  // agora, sem esperar a janela, para ela tocar logo depois do pulo.
+  // (O ticker chama esta função passando um evento do Worker, por isso a checagem estrita.)
+  const forcar = !!(opcoes && opcoes.forcar === true);
   // se uma rodada anterior travou (rede/Supabase sem resposta), libera depois de 60s
   if (enviandoPedidos && Date.now() - enviandoDesde > 60000) enviandoPedidos = false;
   if (enviandoPedidos) return; // evita rodadas sobrepostas
@@ -662,7 +731,20 @@ async function enviarPedidosParaFila() {
       .eq('status', 'pendente')
       .order('criado_em', { ascending: true });
 
-    if (error || !pendentes || pendentes.length === 0) { if (!error) statusEnvioFila(''); return; }
+    if (error || !pendentes) return;
+    // Anota quando o painel viu cada pedido pela primeira vez (usa o relógio deste PC,
+    // sem depender do relógio do servidor) — o resgate só vale para votos que já
+    // existiam quando a música atual começou.
+    const agoraMs = Date.now();
+    const idsPendentes = new Set(pendentes.map(p => p.id));
+    pendentes.forEach(p => { if (!pedidoVistoEm.has(p.id)) pedidoVistoEm.set(p.id, agoraMs); });
+    for (const id of [...pedidoVistoEm.keys()]) if (!idsPendentes.has(id)) pedidoVistoEm.delete(id);
+    if (pendentes.length === 0) {
+      statusEnvioFila('');
+      // Sem votos concorrendo, só segue se há uma votada enviada que ainda não tocou —
+      // pode ser preciso o resgate (ela entrou atrás de uma música da playlist).
+      if (forcar || !ultimaVotadaEnviada || Date.now() - ultimaVotadaEnviada.em > 20 * 60 * 1000) return;
+    }
 
     // Agrupa pedidos da MESMA música (nome + artista, ignorando qual álbum/versão
     // específica cada aluno escolheu) e ordena por mais votada primeiro; empate
@@ -678,77 +760,141 @@ async function enviarPedidosParaFila() {
       return new Date(a[0].criado_em) - new Date(b[0].criado_em);
     });
 
-    // Evita mandar a MESMA música duas vezes para a Spotify quando votos dela
-    // chegam em ciclos diferentes (ex: 2 alunos votaram com alguns segundos de
-    // diferença, ou escolheram álbuns diferentes). Se já foi enviada há pouco
-    // tempo, o novo voto só é contabilizado — não manda de novo para a fila real.
-    const vinteMinAtras = new Date(Date.now() - 20 * 60 * 1000).toISOString();
-    const { data: enviosRecentes } = await supabaseClient
-      .from('pedidos')
-      .select('musica_nome,artista_nome')
-      .eq('status', 'enviado')
-      .gt('enviado_em', vinteMinAtras);
-    const jaEnviadosRecentemente = new Set((enviosRecentes || []).map(p => chaveMusica(p.musica_nome, p.artista_nome)));
-
-    // 1) Músicas que já estão na fila real: só soma o(s) voto(s) novo(s), sem duplicar o envio
-    const restantes = [];
-    for (const grupo of ranking) {
-      const primeiro = grupo[0];
-      const chave = chaveMusica(primeiro.musica_nome, primeiro.artista_nome);
-      if (jaEnviadosRecentemente.has(chave)) {
-        await supabaseClient.from('pedidos').update({ status: 'enviado', enviado_em: new Date().toISOString() }).in('id', grupo.map(p => p.id));
-      } else {
-        restantes.push(grupo);
-      }
-    }
-    if (restantes.length === 0) return;
-
-    // 2) A fila real da Spotify não permite reordenar, então a música mais votada
+    // A fila real da Spotify não permite reordenar, então a música mais votada
     // "sobe para o topo" assim: os pedidos ficam retidos e só UMA música por vez é
     // enviada, quando não há nenhuma música de aluno esperando na fila. Até lá, os
     // votos continuam somando e a mais votada é a escolhida na hora do envio.
-    if (Date.now() - ultimoEnvioFila < 8000) return; // dá tempo da Spotify refletir o envio anterior
-    // Nada é processado (nem enviado, nem somado a uma música já na fila) antes disso.
-    // Só envia para a fila real quando faltarem 10 segundos ou menos para a música
-    // atual acabar — até lá os pedidos continuam em "Concorrendo" somando votos.
+    const qtd = ranking.length;
+
+    // Só envia quando faltarem JANELA_ENVIO_MS ou menos para a música atual acabar.
+    // A checagem do player vem ANTES de qualquer outra consulta, para a janela ser
+    // gasta só com o envio. Enviar nos últimos segundos não funciona: a Spotify já
+    // escolheu a próxima faixa (crossfade/pré-carregamento) e a votada fica para depois.
+    const janelaSeg = Math.round(JANELA_ENVIO_MS / 1000);
+    const nomeArtistasTrack = t => (t.artists || []).map(a => a.name).join(', ');
+    const chaveTrack = t => chaveMusica(t.name, nomeArtistasTrack(t));
+    // Pré-filtro com o último polling da tela (se for recente), para não consultar a
+    // Spotify a cada 2s enquanto a música está no meio — longe do fim e já passado o
+    // começo (no começo da faixa pode ser preciso o resgate, mais abaixo).
+    if (!forcar && restanteTrackMs !== null && Date.now() - restanteMedidoEm < 6000) {
+      const estimado = restantePausado ? restanteTrackMs : restanteTrackMs - (Date.now() - restanteMedidoEm);
+      const tocadoAteAgora = duracaoTrackMs ? duracaoTrackMs - estimado : Infinity;
+      if (estimado > JANELA_ENVIO_MS + 5000 && (restantePausado || tocadoAteAgora > INICIO_FAIXA_MS + 3000)) {
+        if (qtd) statusEnvioFila(restantePausado
+          ? '⏸ ' + qtd + ' música(s) concorrendo — Spotify pausado'
+          : '⏳ ' + qtd + ' música(s) concorrendo — envio quando faltarem ' + janelaSeg + 's (faltam ' + Math.round(estimado / 1000) + 's)');
+        return;
+      }
+    }
     const estadoPlayer = await spotifyFetch('/me/player'); // leitura nova: não depende do polling da tela
-    if (estadoPlayer === null) { statusEnvioFila('⚠️ ' + restantes.length + ' pedido(s) em espera — sem resposta da Spotify'); return; }
-    if (estadoPlayer.item && estadoPlayer.item.duration_ms) {
-      const resta = estadoPlayer.item.duration_ms - (estadoPlayer.progress_ms || 0);
-      if (!estadoPlayer.is_playing && resta > 10000) {
-        statusEnvioFila('⏸ ' + restantes.length + ' pedido(s) em espera — Spotify pausado');
-        return;
+    if (estadoPlayer === null) { if (qtd) statusEnvioFila('⚠️ ' + qtd + ' música(s) concorrendo — sem resposta da Spotify'); return; }
+    const itemAtual = estadoPlayer.item || null;
+    let resta = null;
+    // Candidata a RESGATE: a faixa atual acabou de começar. Se ela não for votada, é porque
+    // a votada não entrou a tempo (envio chegou tarde, rede falhou na janela, voto veio nos
+    // últimos segundos...). Nesse caso ela é pulada logo no começo e a votada entra no lugar.
+    let candidatoResgate = false;
+    if (itemAtual && itemAtual.duration_ms) {
+      resta = itemAtual.duration_ms - (estadoPlayer.progress_ms || 0);
+      candidatoResgate = !forcar && estadoPlayer.is_playing && !isSpotPlaying
+        && (estadoPlayer.progress_ms || 0) < INICIO_FAIXA_MS
+        && itemAtual.id !== ultimaFaixaResgatada
+        && Date.now() > resgateDesligadoAte;
+      if (!forcar && !candidatoResgate) {
+        if (!estadoPlayer.is_playing && resta > JANELA_ENVIO_MS) {
+          statusEnvioFila('⏸ ' + qtd + ' música(s) concorrendo — Spotify pausado');
+          return;
+        }
+        if (resta > JANELA_ENVIO_MS) {
+          statusEnvioFila('⏳ ' + qtd + ' música(s) concorrendo — envio quando faltarem ' + janelaSeg + 's (faltam ' + Math.round(resta / 1000) + 's)');
+          return;
+        }
+        // Uma música de aluno por faixa: se já enviamos uma durante esta faixa, os votos
+        // novos disputam a próxima vez (evita consultar a Spotify a cada 2s à toa).
+        if (itemAtual.id && itemAtual.id === envioFeitoDuranteTrackId) return;
+        // Se nenhum voto existia quando a janela abriu, o primeiro voto dentro dela não vai
+        // direto: espera até ENVIO_TARDIO_MS para juntar votos, e aí vai a mais votada.
+        const janelaAbriuEm = Date.now() - (JANELA_ENVIO_MS - resta);
+        const haviaVotoAntesDaJanela = pendentes.some(p => (pedidoVistoEm.get(p.id) || Infinity) < janelaAbriuEm);
+        if (!haviaVotoAntesDaJanela && resta > ENVIO_TARDIO_MS) {
+          statusEnvioFila('🗳 ' + qtd + ' música(s) concorrendo — juntando votos, envio quando faltarem ' + Math.round(ENVIO_TARDIO_MS / 1000) + 's (faltam ' + Math.round(resta / 1000) + 's)');
+          return;
+        }
       }
-      if (resta > 10000) {
-        statusEnvioFila('⏳ ' + restantes.length + ' pedido(s) em espera — envio quando faltarem 10s (faltam ' + Math.round(resta / 1000) + 's)');
-        return;
-      }
+    }
+    if (qtd === 0 && !candidatoResgate) return; // sem votos concorrendo, só o resgate interessa
+
+    // Pedidos já enviados nos últimos 30 min. Servem para:
+    // - evitar mandar a MESMA música duas vezes para a Spotify quando votos dela chegam
+    //   em ciclos diferentes: se já foi enviada e AINDA NÃO TOCOU, o voto novo só é
+    //   contabilizado. (Se já tocou, um pedido novo dela entra na disputa normalmente.)
+    // - saber se a faixa que está tocando agora foi votada (para o resgate).
+    const trintaMinAtras = new Date(Date.now() - 30 * 60 * 1000).toISOString();
+    const vinteMinAtrasMs = Date.now() - 20 * 60 * 1000;
+    const { data: enviosRecentes } = await supabaseClient
+      .from('pedidos')
+      .select('musica_nome,artista_nome,spotify_track_id,enviado_em,tocado_em')
+      .eq('status', 'enviado')
+      .gt('enviado_em', trintaMinAtras);
+    const enviados = enviosRecentes || [];
+    const jaEnviadosRecentemente = new Set(enviados
+      .filter(p => !p.tocado_em && new Date(p.enviado_em).getTime() > vinteMinAtrasMs)
+      .map(p => chaveMusica(p.musica_nome, p.artista_nome)));
+
+    let emResgate = false;
+    let haviaVotoAntes = false;
+    if (candidatoResgate) {
+      const inicioFaixaEm = Date.now() - (estadoPlayer.progress_ms || 0);
+      haviaVotoAntes = pendentes.some(p => (pedidoVistoEm.get(p.id) || Infinity) < inicioFaixaEm);
+      const chaveAtual = chaveTrack(itemAtual);
+      const atualFoiVotada = !!grupos[chaveAtual]
+        || pendentes.some(p => p.spotify_track_id === itemAtual.id)
+        || enviados.some(p => p.spotify_track_id === itemAtual.id || chaveMusica(p.musica_nome, p.artista_nome) === chaveAtual);
+      emResgate = !atualFoiVotada;
+      // Faixa votada começando: segue o fluxo normal (espera a janela do fim dela).
+      if (!emResgate && resta !== null && resta > JANELA_ENVIO_MS) return;
     }
 
     const filaSpotify = await spotifyFetch('/me/player/queue');
     if (!filaSpotify) return;
-    // Músicas que já estão na fila real (ou tocando agora), mesmo vindas da playlist:
-    // não dá para mover nem duplicar, então o voto só é contabilizado.
-    const nomeArtistasTrack = t => (t.artists || []).map(a => a.name).join(', ');
-    const chavesNaFila = new Set((filaSpotify.queue || []).map(t => chaveMusica(t.name, nomeArtistasTrack(t))));
-    if (filaSpotify.currently_playing) chavesNaFila.add(chaveMusica(filaSpotify.currently_playing.name, nomeArtistasTrack(filaSpotify.currently_playing)));
-    const idsNaFila = new Set((filaSpotify.queue || []).map(t => t.id));
-    if (filaSpotify.currently_playing) idsNaFila.add(filaSpotify.currently_playing.id);
+    const fila = filaSpotify.queue || [];
+    const proximaFila = fila[0];
+
+    // Só conta como "já vai tocar" se for a música tocando AGORA ou a PRÓXIMA da fila.
+    // O endpoint de fila da Spotify também devolve as próximas ~20 músicas da playlist;
+    // se a votada estiver mais à frente nela, precisa ser enfileirada mesmo assim —
+    // senão tocam outras músicas antes dela.
+    const imediatas = [filaSpotify.currently_playing, proximaFila].filter(Boolean);
+    const chavesImediatas = new Set(imediatas.map(chaveTrack));
+    const idsImediatos = new Set(imediatas.map(t => t.id));
+
+    const idsSoContabilizar = [];
     const aEnviar = [];
-    for (const g of restantes) {
-      if (chavesNaFila.has(chaveMusica(g[0].musica_nome, g[0].artista_nome)) || g.some(p => idsNaFila.has(p.spotify_track_id))) {
-        await supabaseClient.from('pedidos').update({ status: 'enviado', enviado_em: new Date().toISOString() }).in('id', g.map(p => p.id));
+    for (const g of ranking) {
+      const chave = chaveMusica(g[0].musica_nome, g[0].artista_nome);
+      if (jaEnviadosRecentemente.has(chave) || chavesImediatas.has(chave) || g.some(p => idsImediatos.has(p.spotify_track_id))) {
+        idsSoContabilizar.push(...g.map(p => p.id));
       } else {
         aEnviar.push(g);
       }
     }
-    if (aEnviar.length === 0) return;
-
-    const proximaFila = (filaSpotify.queue || [])[0];
-    if (proximaFila) {
-      const chaveProxima = chaveMusica(proximaFila.name, nomeArtistasTrack(proximaFila));
-      if (jaEnviadosRecentemente.has(chaveProxima)) { statusEnvioFila('⏳ Já há uma música de aluno esperando na fila'); return; } // já tem música de aluno esperando
+    if (idsSoContabilizar.length) {
+      await supabaseClient.from('pedidos').update({ status: 'enviado', enviado_em: new Date().toISOString() }).in('id', idsSoContabilizar);
     }
+    // A próxima da fila já é uma música votada (enviada antes, ou que coincidiu com a playlist)?
+    const proximaEhVotada = !!proximaFila && (
+      jaEnviadosRecentemente.has(chaveTrack(proximaFila))
+      || !!grupos[chaveTrack(proximaFila)]
+      || pendentes.some(p => p.spotify_track_id === proximaFila.id));
+
+    if (aEnviar.length === 0 || proximaEhVotada) {
+      if (emResgate && proximaEhVotada) { await pularFaixaNaoVotada(itemAtual); return; }
+      if (aEnviar.length > 0) statusEnvioFila('⏳ Já há uma música de aluno esperando na fila');
+      return;
+    }
+    // Voto que chegou depois de esta música começar não a interrompe: espera a janela normal.
+    if (emResgate && !haviaVotoAntes && resta !== null && resta > JANELA_ENVIO_MS) return;
+    if (Date.now() - ultimoEnvioFila < 8000) return; // dá tempo da Spotify refletir o envio anterior na fila
 
     // Tenta em ordem de votos. Se a mais votada falhar (faixa indisponível, por exemplo),
     // tenta a próxima — assim uma música com problema não trava todas as outras.
@@ -764,6 +910,15 @@ async function enviarPedidosParaFila() {
         continue;
       }
       ultimoEnvioFila = Date.now();
+      envioFeitoDuranteTrackId = estadoPlayer.item?.id || null;
+      const chaveVotada = chaveMusica(primeiro.musica_nome, primeiro.artista_nome);
+      ultimaVotadaEnviada = { chave: chaveVotada, trackId: primeiro.spotify_track_id, em: Date.now() };
+      // Se a música votada também estava mais à frente na playlist, anota para pular
+      // essa repetição quando a playlist chegar nela (ver pularRepeticaoDaPlaylist).
+      const repetidaNaPlaylist = fila.find(t => chaveTrack(t) === chaveVotada || grupo.some(p => p.spotify_track_id === t.id));
+      if (repetidaNaPlaylist) {
+        musicasDuplicadasDaPlaylist.push({ chaves: new Set([chaveVotada, chaveTrack(repetidaNaPlaylist)]), tocou: false, criadoEm: Date.now() });
+      }
       const { error: erroUpdate } = await supabaseClient
         .from('pedidos')
         .update({ status: 'enviado', enviado_em: new Date().toISOString() })
@@ -777,6 +932,7 @@ async function enviarPedidosParaFila() {
         statusEnvioFila('✅ Enviado à fila: ' + primeiro.musica_nome);
         publicarFilaAtual(); // atualiza a fila que os alunos veem sem esperar o próximo ciclo de 10s
       }
+      if (emResgate) await pularFaixaNaoVotada(itemAtual);
       // Como outra música entrou na fila, as que falharam antes dela têm problema próprio:
       // depois de 2 falhas elas saem da votação (status "falhou") para não ficarem presas.
       for (const f of falhadosNestaRodada) {
@@ -1021,7 +1177,7 @@ async function checkAuth() {
     salvarTokenCatalogoNoSupabase();
     setInterval(salvarTokenCatalogoNoSupabase, 50 * 60 * 1000); // renova a cada 50 min
     enviarPedidosParaFila();
-    criarTickerSemPausa(enviarPedidosParaFila, 5 * 1000); // checa pedidos dos alunos a cada 5s, mesmo com a aba em segundo plano
+    criarTickerSemPausa(enviarPedidosParaFila, 2 * 1000); // checa pedidos dos alunos a cada 2s, mesmo com a aba em segundo plano
     publicarFilaAtual();
     setInterval(publicarFilaAtual, 10 * 1000); // publica a fila real da Spotify para os alunos verem
     iniciarEscutaPresenca();
@@ -1068,6 +1224,7 @@ async function fetchCurrentTrack() {
   if (data && !data.item) restanteTrackMs = null; // nada tocando: pedidos podem ser enviados sem esperar
   if (data && data.item && data.item.duration_ms) {
     restanteTrackMs = Math.max(0, data.item.duration_ms - (data.progress_ms || 0));
+    duracaoTrackMs = data.item.duration_ms;
     restanteMedidoEm = Date.now();
     restantePausado = !data.is_playing;
   }
@@ -1090,6 +1247,10 @@ async function fetchCurrentTrack() {
   document.getElementById('npFill').style.width = pct + '%';
   if (track.album?.images?.[0]) {
     document.getElementById('npCover').innerHTML = `<img src="${track.album.images[0].url}" style="width:100%;height:100%;border-radius:8px;object-fit:cover">`;
+  }
+  if (track.id !== lastTrackId && isPlaying && lastTrackId !== null && pularRepeticaoDaPlaylist(track)) {
+    lastTrackId = track.id; // repetição pulada: não conta como música nova para o contador de spots
+    return;
   }
   if (track.id !== lastTrackId && isPlaying) {
     if (lastTrackId !== null) {
@@ -1124,6 +1285,10 @@ async function fetchCurrentTrack() {
   if (!document.getElementById('spotifyUser').dataset.loaded) {
     const user = await spotifyFetch('/me');
     if (user) { document.getElementById('spotifyUser').textContent = '🟢 ' + (user.display_name || user.id); document.getElementById('spotifyUser').dataset.loaded = '1'; }
+  }
+  if (ultimaVotadaEnviada && (track.id === ultimaVotadaEnviada.trackId
+      || chaveMusica(track.name, (track.artists || []).map(a => a.name).join(', ')) === ultimaVotadaEnviada.chave)) {
+    ultimaVotadaEnviada = null; // a votada começou a tocar
   }
   verificarSkipPorReacoes(track.id);
   verificarAutoResumeQuedaConexao();
@@ -1181,8 +1346,8 @@ async function togglePlayPause() {
   if (isPlaying) { await spotifyFetch('/me/player/pause','PUT'); isPlaying=false; pausadoManualmente=true; document.getElementById('playPauseBtn').textContent='▶'; }
   else { await spotifyFetch('/me/player/play','PUT'); isPlaying=true; pausadoManualmente=false; document.getElementById('playPauseBtn').textContent='⏸'; }
 }
-async function spotifyNext() { await spotifyFetch('/me/player/next','POST'); setTimeout(fetchCurrentTrack,800); }
-async function spotifyPrev() { await spotifyFetch('/me/player/previous','POST'); setTimeout(fetchCurrentTrack,800); }
+async function spotifyNext() { await enviarVotadaAntesDoPulo(); await spotifyFetch('/me/player/next','POST'); setTimeout(fetchCurrentTrack,800); }
+async function spotifyPrev() { resgateDesligadoAte = Date.now() + 30000; await spotifyFetch('/me/player/previous','POST'); setTimeout(fetchCurrentTrack,800); }
 async function spotifyPause() { await spotifyFetch('/me/player/pause','PUT'); }
 async function spotifyPlay()  { await spotifyFetch('/me/player/play','PUT'); }
 
