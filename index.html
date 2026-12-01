@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Iron Jungle — Painel de Spots v2.1</title>
+<title>Iron Jungle — Painel de Spots</title>
 <style>
 @import url('https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Rajdhani:wght@400;600;700&display=swap');
 :root {
@@ -251,6 +251,7 @@ select option{background:var(--dark2)}
     <input id="gatePass" type="password" placeholder="Senha" style="margin-bottom:16px" onkeydown="if(event.key==='Enter')tentarAcessoPainel()">
     <button class="btn btn-gold btn-full" onclick="tentarAcessoPainel()">🔓 Entrar</button>
     <div id="gateErro" style="color:var(--red);font-size:13px;margin-top:12px;display:none">❌ Usuário ou senha incorretos.</div>
+    <div class="versao-app" style="font-size:11px;color:var(--text-dim);margin-top:18px"></div>
   </div>
 </div>
 
@@ -265,6 +266,7 @@ select option{background:var(--dark2)}
       Conectar com Spotify
     </button>
     <div class="auth-note">⚠️ Necessário Spotify Premium ativo e aberto no computador da academia.</div>
+    <div class="versao-app" style="font-size:11px;color:var(--text-dim);margin-top:18px"></div>
   </div>
 </div>
 
@@ -307,6 +309,7 @@ select option{background:var(--dark2)}
     <div style="margin-top:auto;padding:16px 20px;border-top:1px solid var(--dark3)">
       <div style="font-size:12px;color:var(--text-dim);margin-bottom:8px" id="spotifyUser">Conectado</div>
       <button class="btn btn-dark btn-sm btn-full" onclick="logout()">🚪 Sair</button>
+      <div class="versao-app" style="font-size:11px;color:var(--text-dim);margin-top:10px;text-align:center"></div>
     </div>
   </div>
 
@@ -3190,6 +3193,46 @@ window.addEventListener('pageshow', (event) => {
     window.location.reload();
   }
 });
+</script>
+
+<!-- ── VERSÃO DO SISTEMA ──────────────────────────────────────────────────────
+     A cada mudança publicada, aumente APP_VERSAO e APP_VERSAO_DATA nas DUAS
+     páginas (index.html e votar.html) e registre no "Histórico de versões" do README. -->
+<div id="avisoAtualizacao" style="display:none;position:fixed;top:0;left:0;right:0;z-index:99999;background:#C9A84C;color:#0a0a0a;font-family:'Rajdhani',sans-serif;font-weight:700;font-size:15px;padding:10px 16px;text-align:center;box-shadow:0 2px 12px rgba(0,0,0,.5)">
+  <span id="avisoAtualizacaoTexto">🔄 Nova versão disponível.</span>
+  <button onclick="location.reload()" style="margin-left:12px;background:#0a0a0a;color:#C9A84C;border:none;border-radius:6px;padding:6px 14px;font-weight:700;cursor:pointer;font-family:inherit">Recarregar</button>
+</div>
+<script>
+const APP_VERSAO = '2.2';
+const APP_VERSAO_DATA = '01/12/2026';
+
+(function () {
+  document.querySelectorAll('.versao-app').forEach(el => { el.textContent = 'Versão ' + APP_VERSAO + ' · ' + APP_VERSAO_DATA; });
+  document.title += ' · v' + APP_VERSAO;
+
+  // Confere se o arquivo publicado é diferente do que está rodando nesta aba.
+  // Avisa se o número da versão publicada mudou OU se o arquivo mudou desde que a aba
+  // abriu (assim o aviso funciona mesmo se alguém esquecer de aumentar a versão).
+  let publicadoAoAbrir = null;
+  async function verificarAtualizacao() {
+    try {
+      const res = await fetch(location.pathname + '?checarVersao=' + Date.now(), { cache: 'no-store' });
+      if (!res.ok) return;
+      const html = await res.text();
+      const m = html.match(/const APP_VERSAO = '([^']+)'/);
+      const versaoPublicada = m ? m[1] : null;
+      if (publicadoAoAbrir === null) publicadoAoAbrir = html;
+      const versaoNova = versaoPublicada && versaoPublicada !== APP_VERSAO;
+      if (!versaoNova && html === publicadoAoAbrir) return;
+      document.getElementById('avisoAtualizacaoTexto').textContent =
+        '🔄 Nova versão disponível' + (versaoNova ? ' (' + versaoPublicada + ')' : '') + ' — esta tela está na ' + APP_VERSAO + '.';
+      document.getElementById('avisoAtualizacao').style.display = 'block';
+    } catch (e) { /* sem internet: tenta na próxima */ }
+  }
+  verificarAtualizacao();
+  setInterval(verificarAtualizacao, 5 * 60 * 1000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) verificarAtualizacao(); });
+})();
 </script>
 </body>
 </html>

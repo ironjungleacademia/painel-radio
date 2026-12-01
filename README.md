@@ -21,6 +21,7 @@ Tudo é front-end estático (HTML + JavaScript puro, sem build), hospedado no **
 - [Instalação e uso](#instalação-e-uso)
 - [Biblioteca de áudios](#biblioteca-de-áudios)
 - [Armazenamento local e backup](#armazenamento-local-e-backup)
+- [Versionamento](#versionamento)
 - [⚠️ Segurança — leia antes de publicar](#️-segurança--leia-antes-de-publicar)
 - [Solução de problemas](#solução-de-problemas)
 - [Roadmap sugerido](#roadmap-sugerido)
@@ -293,6 +294,39 @@ O painel guarda estado no **navegador** do computador da academia:
 **Backup:** *Configurações → Exportar Backup* gera `iron-jungle-backup-<data>.json` (spots, configurações e avisos). *Importar Backup* restaura em outro computador. Os áudios de upload podem precisar ser reenviados após restaurar.
 
 > ⚠️ Limpar os dados do navegador apaga spots e configurações. **Exporte backups periodicamente.**
+
+---
+
+## Versionamento
+
+A versão em uso aparece:
+
+- **Painel:** no rodapé da barra lateral, nas telas de senha e de login do Spotify, e no título da aba (`… · v2.2`).
+- **App dos alunos:** na tela de login e no fim da página.
+
+**Aviso de atualização:** as duas páginas conferem o arquivo publicado a cada 5 minutos (e sempre que a aba volta a ficar visível). Se ele mudou, aparece no topo a faixa **"🔄 Nova versão disponível — Recarregar"**. O painel fica aberto o dia todo, então sem recarregar ele continua rodando a versão antiga.
+
+> Depois de recarregar o painel, clique uma vez na página para liberar o áudio dos spots (regra de autoplay dos navegadores).
+>
+> O GitHub Pages pode levar alguns minutos (até ~10) para publicar uma mudança; o aviso aparece depois disso.
+
+### Como lançar uma nova versão
+
+1. Faça as mudanças.
+2. Aumente `APP_VERSAO` e `APP_VERSAO_DATA` no fim do **`index.html` e do `votar.html`** (os dois com o mesmo número).
+   - Correção ou ajuste: `2.2` → `2.3`.
+   - Mudança grande: `2.x` → `3.0`.
+3. Registre a versão na tabela abaixo.
+4. Publique (commit/push ou upload no GitHub).
+
+Mesmo se o passo 2 for esquecido, o aviso de atualização ainda aparece (ele compara o arquivo inteiro), mas o número exibido não muda e fica impossível saber qual versão está rodando.
+
+### Histórico de versões
+
+| Versão | Data | Mudanças |
+|--------|------|----------|
+| 2.2 | 01/12/2026 | Correção do atraso das músicas votadas: envio aos 30 s finais (15 s se o primeiro voto chega dentro da janela), música votada que estava mais à frente na playlist passa a ser enfileirada, envio antes de pulos (⏭/🚫/👎), resgate nos primeiros 12 s, pedido de música que já tocou volta a concorrer. Versão visível e aviso de atualização nas duas páginas. |
+| 2.1 | — | Versão anterior (sem registro de mudanças). |
 
 ---
 
