@@ -328,6 +328,7 @@ Antes de publicar uma mudança na lógica da fila, rode os [testes](#testes).
 
 | Versão | Data | Mudanças |
 |--------|------|----------|
+| 2.3 | 01/12/2026 | Junta a 2.2 com a mudança publicada pelo site do GitHub no mesmo dia: a votada que está mais à frente na playlist é "puxada para frente" com a mesma faixa da playlist, a lista de repetições a pular fica salva no navegador (vale mesmo depois de recarregar o painel), detecção de música reiniciada e leitura da música atual pelo relógio do Worker (não desacelera com a aba em segundo plano). |
 | 2.2 | 01/12/2026 | Correção do atraso das músicas votadas: envio aos 30 s finais (15 s se o primeiro voto chega dentro da janela), música votada que estava mais à frente na playlist passa a ser enfileirada, envio antes de pulos (⏭/🚫/👎), resgate nos primeiros 12 s, pedido de música que já tocou volta a concorrer. Versão visível e aviso de atualização nas duas páginas. |
 | 2.1 | — | Versão anterior (sem registro de mudanças). |
 

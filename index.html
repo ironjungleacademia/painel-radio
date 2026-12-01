@@ -559,6 +559,7 @@ let lastTrackId = localStorage.getItem('ij_lastTrackId') || null;
 let currentPage = 'dashboard';
 let isSpotPlaying = false;
 let spotifyPolling = null;
+let lastProgressMs = null;
 let schedulerInterval = null;
 let isPlaying = true;
 let pausadoManualmente = false; // true só quando a RECEPÇÃO pausou de propósito pelo botão
@@ -654,26 +655,43 @@ async function enviarVotadaAntesDoPulo() {
   try { await enviarPedidosParaFila({ forcar: true }); } catch (e) { console.error(e); }
 }
 
-// Músicas votadas que também estavam mais à frente na playlist e foram enfileiradas
-// para tocar logo. Quando a playlist chegar na cópia delas, a repetição é pulada.
-const musicasDuplicadasDaPlaylist = []; // { chaves: Set, tocou: bool, criadoEm: ms }
-
-function pularRepeticaoDaPlaylist(track) {
+// Músicas da playlist que foram "puxadas para frente" por voto: enfileiradas de novo para
+// tocar antes. Quando a versão original da playlist chegar, ela é pulada para não repetir.
+// A lista fica no localStorage, então continua valendo se o painel for recarregado.
+function lerPuxadas() {
+  try { return JSON.parse(localStorage.getItem('ij_puxadas') || '[]'); } catch (e) { return []; }
+}
+function salvarPuxadas(lista) {
+  try { localStorage.setItem('ij_puxadas', JSON.stringify(lista)); } catch (e) {}
+}
+function registrarPuxada(chave, trackId) {
+  const lista = lerPuxadas().filter(p => p.chave !== chave);
+  lista.push({ chave, id: trackId, em: Date.now(), tocou: false, tocouEm: 0 });
+  salvarPuxadas(lista);
+}
+// Devolve true quando pulou a faixa (repetição da playlist).
+function verificarPuxadaTocando(track) {
   const agora = Date.now();
-  for (let i = musicasDuplicadasDaPlaylist.length - 1; i >= 0; i--) {
-    if (agora - musicasDuplicadasDaPlaylist[i].criadoEm > 3 * 60 * 60 * 1000) musicasDuplicadasDaPlaylist.splice(i, 1);
-  }
+  let lista = lerPuxadas().filter(p => agora - p.em < 3 * 60 * 60 * 1000); // vale por 3 horas
+  if (lista.length === 0) { salvarPuxadas([]); return false; }
   const chave = chaveMusica(track.name, (track.artists || []).map(a => a.name).join(', '));
-  const idx = musicasDuplicadasDaPlaylist.findIndex(d => d.chaves.has(chave));
-  if (idx === -1) return false;
-  const dup = musicasDuplicadasDaPlaylist[idx];
-  if (!dup.tocou) { dup.tocou = true; return false; } // primeira vez = a execução pedida pelos alunos
-  musicasDuplicadasDaPlaylist.splice(idx, 1);
-  if (ultimaFaixaResgatada === track.id) return true; // o resgate já está pulando esta faixa
-  ultimaFaixaResgatada = track.id; // impede o resgate de pular de novo a mesma faixa
-  showToast('⏭ Pulando repetição: "' + track.name + '" já tocou por pedido dos alunos', 'success');
-  spotifyNext();
-  return true;
+  const p = lista.find(x => x.chave === chave || x.id === track.id);
+  if (p) {
+    if (!p.tocou) {
+      p.tocou = true; p.tocouEm = agora; // primeira vez: é a que foi puxada para frente
+    } else if (agora - p.tocouEm > 20000) {
+      // segunda vez: é a versão original da playlist — já tocou a pedido, então pula
+      lista = lista.filter(x => x !== p);
+      salvarPuxadas(lista);
+      if (ultimaFaixaResgatada === track.id) return true; // o resgate já está pulando esta faixa
+      ultimaFaixaResgatada = track.id; // impede o resgate de pular de novo a mesma faixa
+      showToast('⏭ Pulada: já tocou a pedido dos alunos — ' + track.name, 'success');
+      spotifyNext(); // manda a mais votada para a fila antes de pular
+      return true;
+    }
+  }
+  salvarPuxadas(lista);
+  return false;
 }
 
 // Relógio que roda em um Web Worker: o navegador reduz a frequência dos timers normais
@@ -863,23 +881,27 @@ async function enviarPedidosParaFila(opcoes) {
     const fila = filaSpotify.queue || [];
     const proximaFila = fila[0];
 
-    // Só conta como "já vai tocar" se for a música tocando AGORA ou a PRÓXIMA da fila.
-    // O endpoint de fila da Spotify também devolve as próximas ~20 músicas da playlist;
-    // se a votada estiver mais à frente nela, precisa ser enfileirada mesmo assim —
-    // senão tocam outras músicas antes dela.
+    // Músicas que já estão na fila real. A Spotify não deixa reordenar, então:
+    // - tocando AGORA ou já sendo a PRÓXIMA: o voto só é contabilizado;
+    // - mais adiante (o endpoint de fila também devolve as próximas ~20 da playlist):
+    //   é enfileirada de novo, com a mesma faixa da playlist, para tocar logo
+    //   ("puxada para frente"); a cópia original é pulada depois (verificarPuxadaTocando).
     const imediatas = [filaSpotify.currently_playing, proximaFila].filter(Boolean);
     const chavesImediatas = new Set(imediatas.map(chaveTrack));
     const idsImediatos = new Set(imediatas.map(t => t.id));
 
     const idsSoContabilizar = [];
     const aEnviar = [];
+    const puxarInfo = new Map(); // id do 1º pedido do grupo -> faixa da playlist a puxar para frente
     for (const g of ranking) {
       const chave = chaveMusica(g[0].musica_nome, g[0].artista_nome);
       if (jaEnviadosRecentemente.has(chave) || chavesImediatas.has(chave) || g.some(p => idsImediatos.has(p.spotify_track_id))) {
         idsSoContabilizar.push(...g.map(p => p.id));
-      } else {
-        aEnviar.push(g);
+        continue;
       }
+      const naPlaylist = fila.find(t => chaveTrack(t) === chave || g.some(p => p.spotify_track_id === t.id));
+      if (naPlaylist) puxarInfo.set(g[0].id, { trackId: naPlaylist.id, chave });
+      aEnviar.push(g);
     }
     if (idsSoContabilizar.length) {
       await supabaseClient.from('pedidos').update({ status: 'enviado', enviado_em: new Date().toISOString() }).in('id', idsSoContabilizar);
@@ -905,7 +927,8 @@ async function enviarPedidosParaFila(opcoes) {
     for (const grupo of aEnviar) {
       const primeiro = grupo[0]; // quem votou primeiro — a versão/álbum dele é a que vai tocar
       const idsGrupo = grupo.map(p => p.id);
-      const r = await enfileirarNaSpotify('spotify:track:' + primeiro.spotify_track_id);
+      const puxar = puxarInfo.get(primeiro.id);
+      const r = await enfileirarNaSpotify('spotify:track:' + (puxar ? puxar.trackId : primeiro.spotify_track_id));
       if (!r.ok) {
         console.warn('Falha ao enviar à fila:', primeiro.musica_nome, '— status', r.status);
         statusEnvioFila('⚠️ Falha ao enviar "' + primeiro.musica_nome + '" à fila (status ' + r.status + ')');
@@ -915,13 +938,9 @@ async function enviarPedidosParaFila(opcoes) {
       ultimoEnvioFila = Date.now();
       envioFeitoDuranteTrackId = estadoPlayer.item?.id || null;
       const chaveVotada = chaveMusica(primeiro.musica_nome, primeiro.artista_nome);
-      ultimaVotadaEnviada = { chave: chaveVotada, trackId: primeiro.spotify_track_id, em: Date.now() };
-      // Se a música votada também estava mais à frente na playlist, anota para pular
-      // essa repetição quando a playlist chegar nela (ver pularRepeticaoDaPlaylist).
-      const repetidaNaPlaylist = fila.find(t => chaveTrack(t) === chaveVotada || grupo.some(p => p.spotify_track_id === t.id));
-      if (repetidaNaPlaylist) {
-        musicasDuplicadasDaPlaylist.push({ chaves: new Set([chaveVotada, chaveTrack(repetidaNaPlaylist)]), tocou: false, criadoEm: Date.now() });
-      }
+      ultimaVotadaEnviada = { chave: chaveVotada, trackId: puxar ? puxar.trackId : primeiro.spotify_track_id, em: Date.now() };
+      // Votada que também está mais à frente na playlist: anota para pular a repetição.
+      if (puxar) registrarPuxada(puxar.chave, puxar.trackId);
       const { error: erroUpdate } = await supabaseClient
         .from('pedidos')
         .update({ status: 'enviado', enviado_em: new Date().toISOString() })
@@ -931,7 +950,7 @@ async function enviarPedidosParaFila(opcoes) {
         showToast('⚠️ Pedido enviado mas houve erro ao atualizar status: ' + primeiro.musica_nome, 'error');
       } else {
         const votos = grupo.length;
-        showToast(`🎵 Enviado à fila: ${primeiro.musica_nome}${votos > 1 ? ' (' + votos + ' votos)' : ''}`, 'success');
+        showToast(`${puxar ? '⬆️ Puxada para frente' : '🎵 Enviado à fila'}: ${primeiro.musica_nome}${votos > 1 ? ' (' + votos + ' votos)' : ''}`, 'success');
         statusEnvioFila('✅ Enviado à fila: ' + primeiro.musica_nome);
         publicarFilaAtual(); // atualiza a fila que os alunos veem sem esperar o próximo ciclo de 10s
       }
@@ -1251,7 +1270,9 @@ async function fetchCurrentTrack() {
   if (track.album?.images?.[0]) {
     document.getElementById('npCover').innerHTML = `<img src="${track.album.images[0].url}" style="width:100%;height:100%;border-radius:8px;object-fit:cover">`;
   }
-  if (track.id !== lastTrackId && isPlaying && lastTrackId !== null && pularRepeticaoDaPlaylist(track)) {
+  const reiniciouFaixa = track.id === lastTrackId && lastProgressMs !== null && (data.progress_ms || 0) + 15000 < lastProgressMs;
+  lastProgressMs = data.progress_ms || 0;
+  if ((track.id !== lastTrackId || reiniciouFaixa) && isPlaying && verificarPuxadaTocando(track)) {
     lastTrackId = track.id; // repetição pulada: não conta como música nova para o contador de spots
     return;
   }
@@ -1376,8 +1397,8 @@ async function retomarComVerificacao() {
   return false;
 }
 
-function startPolling() { spotifyPolling = setInterval(fetchCurrentTrack, 3000); }
-function stopPolling()  { if (spotifyPolling) clearInterval(spotifyPolling); }
+function startPolling() { spotifyPolling = criarTickerSemPausa(fetchCurrentTrack, 3000); }
+function stopPolling()  { if (spotifyPolling) { if (typeof spotifyPolling.terminate === 'function') spotifyPolling.terminate(); else clearInterval(spotifyPolling); } }
 
 // ── PULAR MÚSICA POR REAÇÕES NEGATIVAS DOS ALUNOS ────────────────────────────
 let ultimaChecagemReacoes = 0;
@@ -3203,7 +3224,7 @@ window.addEventListener('pageshow', (event) => {
   <button onclick="location.reload()" style="margin-left:12px;background:#0a0a0a;color:#C9A84C;border:none;border-radius:6px;padding:6px 14px;font-weight:700;cursor:pointer;font-family:inherit">Recarregar</button>
 </div>
 <script>
-const APP_VERSAO = '2.2';
+const APP_VERSAO = '2.3';
 const APP_VERSAO_DATA = '01/12/2026';
 
 (function () {
