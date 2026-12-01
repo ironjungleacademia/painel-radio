@@ -556,6 +556,7 @@ let lastTrackId = localStorage.getItem('ij_lastTrackId') || null;
 let currentPage = 'dashboard';
 let isSpotPlaying = false;
 let spotifyPolling = null;
+let lastProgressMs = null;
 let schedulerInterval = null;
 let isPlaying = true;
 let pausadoManualmente = false; // true só quando a RECEPÇÃO pausou de propósito pelo botão
@@ -607,6 +608,40 @@ function chaveMusica(nome, artista) {
 }
 
 let enviandoDesde = 0;
+
+// Músicas da playlist que foram "puxadas para frente" por voto: enfileiradas de novo para
+// tocar antes. Quando a versão original da playlist chegar, ela é pulada para não repetir.
+function lerPuxadas() {
+  try { return JSON.parse(localStorage.getItem('ij_puxadas') || '[]'); } catch (e) { return []; }
+}
+function salvarPuxadas(lista) {
+  try { localStorage.setItem('ij_puxadas', JSON.stringify(lista)); } catch (e) {}
+}
+function registrarPuxada(chave, trackId) {
+  const lista = lerPuxadas().filter(p => p.chave !== chave);
+  lista.push({ chave, id: trackId, em: Date.now(), tocou: false, tocouEm: 0 });
+  salvarPuxadas(lista);
+}
+function verificarPuxadaTocando(track) {
+  const agora = Date.now();
+  let lista = lerPuxadas().filter(p => agora - p.em < 3 * 60 * 60 * 1000); // vale por 3 horas
+  if (lista.length === 0) { salvarPuxadas([]); return; }
+  const chave = chaveMusica(track.name, (track.artists || []).map(a => a.name).join(', '));
+  const p = lista.find(x => x.chave === chave || x.id === track.id);
+  if (p) {
+    if (!p.tocou) {
+      p.tocou = true; p.tocouEm = agora; // primeira vez: é a que foi puxada para frente
+    } else if (agora - p.tocouEm > 20000) {
+      // segunda vez: é a versão original da playlist — já tocou a pedido, então pula
+      lista = lista.filter(x => x !== p);
+      salvarPuxadas(lista);
+      spotifyFetch('/me/player/next', 'POST');
+      showToast('⏭ Pulada: já tocou a pedido dos alunos — ' + track.name, 'success');
+      return;
+    }
+  }
+  salvarPuxadas(lista);
+}
 
 // Relógio que roda em um Web Worker: o navegador reduz a frequência dos timers normais
 // quando a aba fica em segundo plano (ex: painel aberto atrás de outra janela), o que
@@ -727,20 +762,24 @@ async function enviarPedidosParaFila() {
 
     const filaSpotify = await spotifyFetch('/me/player/queue');
     if (!filaSpotify) return;
-    // Músicas que já estão na fila real (ou tocando agora), mesmo vindas da playlist:
-    // não dá para mover nem duplicar, então o voto só é contabilizado.
+    // Músicas que já estão na fila real. A Spotify não deixa reordenar, então:
+    // - tocando agora ou já sendo a próxima: o voto só é contabilizado;
+    // - mais adiante na fila (vindas da playlist): são enfileiradas de novo para tocar
+    //   antes ("puxadas para frente") e a versão original da playlist é pulada depois.
     const nomeArtistasTrack = t => (t.artists || []).map(a => a.name).join(', ');
-    const chavesNaFila = new Set((filaSpotify.queue || []).map(t => chaveMusica(t.name, nomeArtistasTrack(t))));
-    if (filaSpotify.currently_playing) chavesNaFila.add(chaveMusica(filaSpotify.currently_playing.name, nomeArtistasTrack(filaSpotify.currently_playing)));
-    const idsNaFila = new Set((filaSpotify.queue || []).map(t => t.id));
-    if (filaSpotify.currently_playing) idsNaFila.add(filaSpotify.currently_playing.id);
+    const filaProx = filaSpotify.queue || [];
+    const tocandoAgoraTrack = filaSpotify.currently_playing || null;
+    const mesmaMusica = (g, t) => chaveMusica(t.name, nomeArtistasTrack(t)) === chaveMusica(g[0].musica_nome, g[0].artista_nome) || g.some(p => p.spotify_track_id === t.id);
+    const puxarInfo = new Map();
     const aEnviar = [];
     for (const g of restantes) {
-      if (chavesNaFila.has(chaveMusica(g[0].musica_nome, g[0].artista_nome)) || g.some(p => idsNaFila.has(p.spotify_track_id))) {
+      const idxNaFila = filaProx.findIndex(t => mesmaMusica(g, t));
+      if ((tocandoAgoraTrack && mesmaMusica(g, tocandoAgoraTrack)) || idxNaFila === 0) {
         await supabaseClient.from('pedidos').update({ status: 'enviado', enviado_em: new Date().toISOString() }).in('id', g.map(p => p.id));
-      } else {
-        aEnviar.push(g);
+        continue;
       }
+      if (idxNaFila > 0) puxarInfo.set(g[0].id, { trackId: filaProx[idxNaFila].id, chave: chaveMusica(g[0].musica_nome, g[0].artista_nome) });
+      aEnviar.push(g);
     }
     if (aEnviar.length === 0) return;
 
@@ -756,7 +795,8 @@ async function enviarPedidosParaFila() {
     for (const grupo of aEnviar) {
       const primeiro = grupo[0]; // quem votou primeiro — a versão/álbum dele é a que vai tocar
       const idsGrupo = grupo.map(p => p.id);
-      const r = await enfileirarNaSpotify('spotify:track:' + primeiro.spotify_track_id);
+      const puxar = puxarInfo.get(primeiro.id);
+      const r = await enfileirarNaSpotify('spotify:track:' + (puxar ? puxar.trackId : primeiro.spotify_track_id));
       if (!r.ok) {
         console.warn('Falha ao enviar à fila:', primeiro.musica_nome, '— status', r.status);
         statusEnvioFila('⚠️ Falha ao enviar "' + primeiro.musica_nome + '" à fila (status ' + r.status + ')');
@@ -764,6 +804,7 @@ async function enviarPedidosParaFila() {
         continue;
       }
       ultimoEnvioFila = Date.now();
+      if (puxar) registrarPuxada(puxar.chave, puxar.trackId);
       const { error: erroUpdate } = await supabaseClient
         .from('pedidos')
         .update({ status: 'enviado', enviado_em: new Date().toISOString() })
@@ -773,7 +814,7 @@ async function enviarPedidosParaFila() {
         showToast('⚠️ Pedido enviado mas houve erro ao atualizar status: ' + primeiro.musica_nome, 'error');
       } else {
         const votos = grupo.length;
-        showToast(`🎵 Enviado à fila: ${primeiro.musica_nome}${votos > 1 ? ' (' + votos + ' votos)' : ''}`, 'success');
+        showToast(`${puxar ? '⬆️ Puxada para frente' : '🎵 Enviado à fila'}: ${primeiro.musica_nome}${votos > 1 ? ' (' + votos + ' votos)' : ''}`, 'success');
         statusEnvioFila('✅ Enviado à fila: ' + primeiro.musica_nome);
         publicarFilaAtual(); // atualiza a fila que os alunos veem sem esperar o próximo ciclo de 10s
       }
@@ -1091,6 +1132,9 @@ async function fetchCurrentTrack() {
   if (track.album?.images?.[0]) {
     document.getElementById('npCover').innerHTML = `<img src="${track.album.images[0].url}" style="width:100%;height:100%;border-radius:8px;object-fit:cover">`;
   }
+  const reiniciouFaixa = track.id === lastTrackId && lastProgressMs !== null && (data.progress_ms || 0) + 15000 < lastProgressMs;
+  if ((track.id !== lastTrackId || reiniciouFaixa) && isPlaying) verificarPuxadaTocando(track);
+  lastProgressMs = data.progress_ms || 0;
   if (track.id !== lastTrackId && isPlaying) {
     if (lastTrackId !== null) {
       // Mudança real de música
@@ -1208,8 +1252,8 @@ async function retomarComVerificacao() {
   return false;
 }
 
-function startPolling() { spotifyPolling = setInterval(fetchCurrentTrack, 3000); }
-function stopPolling()  { if (spotifyPolling) clearInterval(spotifyPolling); }
+function startPolling() { spotifyPolling = criarTickerSemPausa(fetchCurrentTrack, 3000); }
+function stopPolling()  { if (spotifyPolling) { if (typeof spotifyPolling.terminate === 'function') spotifyPolling.terminate(); else clearInterval(spotifyPolling); } }
 
 // ── PULAR MÚSICA POR REAÇÕES NEGATIVAS DOS ALUNOS ────────────────────────────
 let ultimaChecagemReacoes = 0;
