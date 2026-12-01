@@ -1,0 +1,340 @@
+# 🦁 Iron Jungle — Painel de Rádio
+
+Sistema de **rádio interna para academia**: um painel de controle para a recepção/dono que controla o Spotify do computador da academia, toca **spots, vinhetas e avisos por voz** entre as músicas, e um **app de votação** onde os alunos pedem músicas pelo celular.
+
+Tudo é front-end estático (HTML + JavaScript puro, sem build), hospedado no **GitHub Pages**, com **Supabase** como backend (banco, autenticação e tempo real).
+
+---
+
+## Sumário
+
+- [Visão geral](#visão-geral)
+- [Estrutura do repositório](#estrutura-do-repositório)
+- [Funcionalidades](#funcionalidades)
+  - [Painel (index.html)](#painel-indexhtml)
+  - [App dos alunos (votar.html)](#app-dos-alunos-votarhtml)
+- [Arquitetura](#arquitetura)
+- [Tecnologias e serviços externos](#tecnologias-e-serviços-externos)
+- [Banco de dados (Supabase)](#banco-de-dados-supabase)
+- [Como funciona a reprodução dos spots](#como-funciona-a-reprodução-dos-spots)
+- [Como funciona a fila de pedidos](#como-funciona-a-fila-de-pedidos)
+- [Instalação e uso](#instalação-e-uso)
+- [Biblioteca de áudios](#biblioteca-de-áudios)
+- [Armazenamento local e backup](#armazenamento-local-e-backup)
+- [⚠️ Segurança — leia antes de publicar](#️-segurança--leia-antes-de-publicar)
+- [Solução de problemas](#solução-de-problemas)
+- [Roadmap sugerido](#roadmap-sugerido)
+
+---
+
+## Visão geral
+
+| Peça | Para quem | O que faz |
+|------|-----------|-----------|
+| **Painel** (`index.html`) | Dono / recepção | Conecta ao Spotify Premium, controla a reprodução, programa e dispara spots, faz chamadas por voz, modera pedidos dos alunos. |
+| **App de votação** (`votar.html`) | Alunos | Login com Google, busca de músicas no Spotify, pedido de música, reações (👍/👎), ranking e histórico. |
+| **Spotify** | Computador da academia | Precisa estar aberto, com Premium, tocando — é ele quem de fato emite o som. |
+
+O painel precisa ficar **aberto em um navegador no computador da academia**: é ele quem monitora o que está tocando, injeta os spots, envia os pedidos dos alunos para a fila do Spotify e aplica as regras de moderação.
+
+---
+
+## Estrutura do repositório
+
+```
+painel-radio/
+├── index.html          # Painel de controle (SPA em arquivo único)
+├── votar.html          # App de votação dos alunos (SPA em arquivo único)
+├── callback.html       # Utilitário: exibe o "code" do OAuth do Spotify
+├── test-fila.html      # Teste isolado do endpoint de fila do Spotify
+└── *.mp3               # Biblioteca de áudios (spots, trilhas e vinhetas)
+```
+
+> O repositório não tem `package.json`, bundler ou testes automatizados. Cada HTML é autossuficiente e carrega suas dependências via CDN.
+
+---
+
+## Funcionalidades
+
+### Painel (`index.html`)
+
+Acesso protegido por um **portão de usuário/senha** na recepção e, em seguida, login com **Spotify (OAuth 2.0 + PKCE)**.
+
+| Menu | Descrição |
+|------|-----------|
+| 📊 **Dashboard** | Visão geral: spots ativos, contadores e atividade. |
+| 🎙️ **Meus Spots** | Lista, edita, ativa/desativa, exclui e **agenda** os spots (grade por dia da semana e horário). Mostra histórico de execuções. |
+| ➕ **Criar Spot** | Cria um spot com trilha instrumental (Rock/Metal, Pop, Hip-Hop, Datas Comemorativas ou upload próprio), áudio do locutor, duração da intro (0–5 s) e opção **"Tocar junto com a música"**. Inclui **preview da mixagem** com medidores. |
+| 📣 **Chamada à Recepção** | Chama aluno ou professor pelo nome, por voz (Google TTS), pausando o Spotify. |
+| 🚗 **Chamada de Veículo** | Chama o proprietário de um veículo por placa (modelo e cor opcionais). |
+| 📅 **Agenda da Semana** | Visão semanal dos spots agendados. |
+| 📢 **Avisos por Voz** | Digita um texto, gera a voz (Google TTS), toca um sinal de rádio e o aviso. Mantém histórico dos últimos 20 avisos e permite repetir. |
+| 🚫 **Restrições** | Moderação dos pedidos: gêneros permitidos/bloqueados, artistas e músicas bloqueados, bloqueio de rap BR, limite de 👎 para pular música, **restrição ao Wi-Fi da academia** (por IP), banimento/desbanimento de alunos. |
+| ⚙️ **Configurações** | Intervalo entre spots (a cada 1–10 músicas), volume dos spots (10–100%), **exportar/importar backup**. |
+
+Na **barra inferior "Tocando agora"**: capa, título, artista, progresso, contador `músicas/intervalo` até o próximo spot, ⏮ ⏯ ⏭ e 🚫 (bloquear a música atual e pular).
+
+**Automações do painel:**
+
+- **Spots automáticos** a cada *N* músicas, sorteados em "baralho" embaralhado (sem repetir até todos tocarem).
+- **Spots agendados** por dia/horário (verificação a cada 30 s).
+- **Pré-carregamento** do próximo spot para evitar silêncio com internet lenta.
+- **Retomada automática** do Spotify após spots/avisos e após queda de conexão.
+- **Pulo por reações negativas**: se uma música receber N 👎 nos últimos 10 min, é pulada.
+- **Envio dos pedidos dos alunos** para a fila real do Spotify (ver [fila de pedidos](#como-funciona-a-fila-de-pedidos)).
+- **Presença**: mostra alunos online via Supabase Realtime.
+
+### App dos alunos (`votar.html`)
+
+1. **Login com Google** (Supabase Auth).
+2. Verifica **banimento** e, se configurado, se o aluno está no **Wi-Fi da academia** (compara o IP público com o IP cadastrado).
+3. **Busca de músicas** no catálogo do Spotify; o gênero do artista é obtido via **Last.fm** (com cache no Supabase) e filtrado pelas regras de gêneros/artistas/músicas do painel.
+4. **Fila justa**: cada aluno tem **1 pedido ativo** — só pede de novo quando a música dele tocar (com válvula de segurança de 10 min caso o painel esteja fechado).
+5. **Votos agrupados** por música + artista, ignorando álbum/versão.
+6. **Reações** (👍/👎) à música tocando, **ver quem votou**, **ranking** (alunos e músicas), **histórico** de pedidos e **fila atual** do Spotify.
+
+### Páginas auxiliares
+
+- **`callback.html`** — página de redirecionamento que apenas mostra o `code` retornado pelo Spotify no OAuth (útil para obter tokens manualmente).
+- **`test-fila.html`** — teste isolado: busca uma faixa e tenta adicioná-la à fila (`POST /me/player/queue`) usando o token salvo pelo painel (`ij_token`). Retorna `204` (sucesso), `401` (token expirado), `403` (bloqueado) ou `404` (nenhum dispositivo ativo).
+
+---
+
+## Arquitetura
+
+```
+┌──────────────────────┐        ┌─────────────────────────┐
+│  Alunos (celular)    │        │  PC da academia         │
+│  votar.html          │        │  index.html (painel)    │
+│  Login Google        │        │  + Spotify Premium      │
+└─────────┬────────────┘        └───────┬─────────┬───────┘
+          │                             │         │
+          │    pedidos / reações /      │         │ Web API (OAuth PKCE)
+          │    presença / config        │         ▼
+          ▼                             ▼   ┌───────────┐
+        ┌──────────────────────────────┐    │  Spotify  │
+        │          Supabase            │    └───────────┘
+        │ Postgres · Auth · Realtime   │    ┌───────────────────┐
+        └──────────────────────────────┘    │ Google Cloud TTS  │
+                                            │ ElevenLabs (vozes)│
+   Last.fm (gêneros) ◄── votar.html         └───────────────────┘
+```
+
+- **Painel → Supabase**: lê pedidos pendentes, marca como `enviado`/`tocado`/`falhou`, publica a fila atual e o token de catálogo em `config`.
+- **Alunos → Supabase**: gravam pedidos, reações e heartbeat de presença; leem a configuração e a fila publicada.
+- **Painel → Spotify**: lê o player, pausa/retoma, pula, enfileira músicas.
+- **Painel → TTS**: gera áudio de chamadas e avisos.
+
+---
+
+## Tecnologias e serviços externos
+
+| Serviço | Uso |
+|---------|-----|
+| **HTML/CSS/JS puro** | Interface e lógica (sem framework nem build). Fontes *Bebas Neue* e *Rajdhani* (Google Fonts). |
+| **GitHub Pages** | Hospedagem estática. Também serve os MP3 (spots e trilhas). |
+| **Supabase** (`@supabase/supabase-js@2` via jsDelivr) | Banco Postgres, Auth (Google) e Realtime (presença). |
+| **Spotify Web API** | Controle de reprodução, busca e fila. OAuth 2.0 com **PKCE** no painel; *Client Credentials* para o catálogo público. |
+| **Google Cloud Text-to-Speech** | Vozes `pt-BR-Wavenet-*` das chamadas e avisos. |
+| **ElevenLabs** | Listagem/geração de vozes (opcional). |
+| **Last.fm** | Descobrir os gêneros (tags) dos artistas. |
+| **Web Audio API** | Mixagem (fade de trilha + locutor) e preview. |
+| **IndexedDB** (`IronJungleDB`) | Armazena áudios dos spots no navegador. |
+
+**Escopos do Spotify usados:** `user-read-playback-state`, `user-modify-playback-state`, `user-read-currently-playing`, `playlist-read-private`, `playlist-read-collaborative`, `playlist-modify-public`, `playlist-modify-private`.
+
+---
+
+## Banco de dados (Supabase)
+
+Tabelas utilizadas pelo código (o schema SQL **não está versionado** neste repositório — veja o [Roadmap](#roadmap-sugerido)):
+
+| Tabela | Uso |
+|--------|-----|
+| `pedidos` | Pedidos de música dos alunos: `aluno_google_id`, `spotify_track_id`, `musica_nome`, `artista_nome`, `status` (pendente/`enviado`/`falhou`), `criado_em`, `enviado_em`, `tocado_em`. |
+| `reacoes` | Reações por faixa: `spotify_track_id`, `tipo` (`like`/`dislike`), `criado_em`. |
+| `banidos` | Alunos banidos de pedir músicas. |
+| `atividade` | Heartbeat de presença dos alunos. |
+| `genero_cache` | Cache de gêneros por artista (evita estourar o limite do Last.fm). |
+| `config` | Pares `chave` / `valor` com a configuração compartilhada entre painel e app. |
+
+**Chaves usadas em `config`:**
+
+| Chave | Significado |
+|-------|-------------|
+| `catalog_token`, `catalog_token_expira` | Token de catálogo do Spotify publicado pelo painel para as buscas dos alunos. |
+| `generos_permitidos` / `generos_bloqueados` | Listas (separadas por vírgula) de gêneros liberados/bloqueados. |
+| `artistas_bloqueados` / `musicas_bloqueadas` | Listas de artistas e músicas vetados. |
+| `bloquear_rap_br` | `1` para bloquear rap brasileiro. |
+| `limite_dislikes` | Nº de 👎 (últimos 10 min) que faz o painel pular a música. `0` desativa. |
+| `ip_academia` | IP público da academia; se preenchido, só quem estiver nele pode pedir músicas. |
+
+> **Row Level Security (RLS):** como a chave `anon` é pública no front-end, a segurança dos dados depende **inteiramente** das políticas RLS. Revise-as com atenção.
+
+---
+
+## Como funciona a reprodução dos spots
+
+1. O painel faz **polling do Spotify a cada 3 s** e detecta troca de faixa.
+2. A cada *N* músicas (configurável), `triggerAutoSpot()` pega o próximo spot do baralho embaralhado. Spots **com agendamento** ficam fora do sorteio e só tocam no horário marcado.
+3. `playSpotById()`:
+   - **Modo padrão:** pausa o Spotify → toca a intro instrumental (0–5 s), faz *fade* para o locutor, depois *fade* de volta e encerra → **retoma** o Spotify com verificação.
+   - **Modo "Tocar junto":** o Spotify continua tocando e a vinheta é sobreposta (ideal para vinhetas curtas).
+4. O áudio do locutor (`.mp3`) é referenciado **pelo nome do arquivo** publicado neste repositório no GitHub Pages; as trilhas instrumentais são sorteadas entre as amostras `rock-*`, `pop-*`, `rap-*`, `comemorativa-*` ou vêm de upload personalizado.
+5. Cada execução é registrada no **histórico de spots** (manual, aleatório ou agendado).
+
+---
+
+## Como funciona a fila de pedidos
+
+1. Alunos gravam pedidos em `pedidos` (votos da mesma música/artista são agrupados).
+2. O painel busca os pendentes, descarta duplicatas já enviadas recentemente e escolhe a **mais votada**.
+3. Como a fila do Spotify **não permite reordenar**, a música só é enviada quando a fila real do Spotify permite, respeitando um intervalo mínimo entre envios (8 s) e **só com o Spotify tocando**.
+4. Envia via `POST /me/player/queue`, marca o pedido como `enviado` e, quando a faixa toca, como `tocado` (liberando o aluno para pedir de novo).
+5. Falhas são marcadas como `falhou`; o status é exibido no painel.
+6. O painel publica a **fila atual** em `config` para os alunos verem em `votar.html`.
+
+---
+
+## Instalação e uso
+
+### Pré-requisitos
+
+- Conta **Spotify Premium** da academia, com o app aberto no computador.
+- Projeto no **Supabase** (com tabelas, RLS e provedor Google habilitado).
+- App cadastrado no **Spotify for Developers** (Client ID + Redirect URI).
+- Chaves do **Google Cloud TTS**, **Last.fm** e (opcional) **ElevenLabs**.
+- Repositório com **GitHub Pages** ativo.
+
+### Configuração
+
+Hoje as configurações ficam como constantes no topo dos scripts:
+
+| Arquivo | Constantes |
+|---------|------------|
+| `index.html` | `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `CLIENT_ID`, `REDIRECT_URI`, `SCOPES`, `ELEVEN_API_KEY`, `GOOGLE_TTS_KEY`, `COLLAB_PLAYLIST_ID`, `GATE_USER`, `GATE_PASS` |
+| `votar.html` | `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `LASTFM_API_KEY` |
+
+No **Spotify Dashboard**, cadastre o `REDIRECT_URI` exatamente igual ao valor do código (ex.: `https://<usuario>.github.io/painel-radio`). No **Supabase → Auth → URL Configuration**, adicione a URL do `votar.html`.
+
+### Publicar
+
+1. Faça *fork*/clone e ajuste as constantes acima.
+2. Ative o **GitHub Pages** (branch `main`, raiz).
+3. Acesse `https://<usuario>.github.io/painel-radio/` (painel) e `.../votar.html` (alunos).
+
+### Rodar localmente
+
+Não há build. Sirva a pasta com qualquer servidor estático:
+
+```bash
+npx serve .
+# ou
+python -m http.server 8080
+```
+
+> O login do Spotify exige que o `redirect_uri` esteja cadastrado; para testar localmente, cadastre também `http://localhost:8080` (ou use a URL do GitHub Pages).
+
+### Uso diário
+
+1. No PC da academia, abra o painel, entre com o usuário/senha da recepção e **conecte com o Spotify**.
+2. Abra o Spotify e dê **play** em uma playlist.
+3. Deixe a aba do painel **aberta** (ela é o "maestro" do sistema).
+4. Compartilhe o link/QR de `votar.html` com os alunos.
+
+### Criando um spot novo
+
+1. Grave/gere o áudio do locutor (ex.: no ElevenLabs) e **suba o `.mp3` neste repositório**.
+2. No painel: **Criar Spot** → informe o nome, a trilha, o nome do arquivo (ex.: `spot-foco-treino.mp3`) e a duração da intro.
+3. Use ▶ para testar e **Preview** para ouvir a mixagem; salve.
+4. Opcional: defina uma **grade de horários** na lista de spots.
+
+---
+
+## Biblioteca de áudios
+
+| Arquivos | Tipo |
+|----------|------|
+| `rock-1…4.mp3`, `pop-1…4.mp3`, `rap-1…4.mp3`, `comemorativa-1…4.mp3` | **Trilhas instrumentais** sorteadas por gênero. |
+| `vinheta.ironjungle.mp3` | Vinheta da marca. |
+| `academia.*.mp3`, `geral.seguranca.mp3`, `organizacao.mp3`, `celular.mp3`, `foco.treino.mp3` | Spots institucionais (regras, uso de aparelhos, 15 minutos, segurança, organização, celular, foco no treino). |
+| `Encerramento 15h.mp3`, `Encerramento 22h.mp3`, `5 minutos encerramento.mp3` | Avisos de encerramento do expediente. |
+| `compartilhe.mp3`, `escolher.trilha.sonora.mp3`, `pergunte.mp3` | Spots de divulgação/engajamento. |
+| `DiaDosPais.mp3`, `natal.anonovo.mp3`, `proximo.feriado.mp3`, `academia.funcionamento.feriado.mp3`, `DjAcademia.mp3`, `reajuste.mensalidade.mp3`, `202608080121.mp3` | Datas comemorativas e comunicados pontuais. |
+
+> Os arquivos somam dezenas de MB. Se o repositório crescer muito, considere **Git LFS** ou um bucket de armazenamento.
+
+---
+
+## Armazenamento local e backup
+
+O painel guarda estado no **navegador** do computador da academia:
+
+| Local | Chave / nome | Conteúdo |
+|-------|--------------|----------|
+| `localStorage` | `ij_spots`, `ij_settings`, `ij_songCount`, `ij_lastTrackId`, `ij_spot_baralho`, `ij_avisos_hist` | Spots, configurações, contadores, baralho e histórico de avisos. |
+| `localStorage` | `ij_token`, `ij_refresh`, `ij_verifier` | Tokens do Spotify e verificador PKCE. |
+| `localStorage` | `ij_gate_ok` | Marca que o portão de senha foi liberado. |
+| `IndexedDB` | `IronJungleDB` → `audios` | Áudios dos spots (TTS e instrumental). |
+
+**Backup:** *Configurações → Exportar Backup* gera `iron-jungle-backup-<data>.json` (spots, configurações e avisos). *Importar Backup* restaura em outro computador. Os áudios de upload podem precisar ser reenviados após restaurar.
+
+> ⚠️ Limpar os dados do navegador apaga spots e configurações. **Exporte backups periodicamente.**
+
+---
+
+## ⚠️ Segurança — leia antes de publicar
+
+A revisão do código identificou **segredos embutidos no front-end**. Como o repositório é servido publicamente pelo GitHub Pages, **qualquer pessoa pode lê-los** e usá-los às suas custas:
+
+| Item | Onde | Risco | Ação recomendada |
+|------|------|-------|------------------|
+| **Chave da ElevenLabs** (`ELEVEN_API_KEY`) | `index.html` | Consumo de créditos por terceiros. | **Revogar e gerar nova**; mover para um backend/proxy. |
+| **Chave do Google Cloud TTS** (`GOOGLE_TTS_KEY`) | `index.html` | Uso indevido gera cobrança. | **Revogar**, criar nova com *restrição por HTTP referrer* e por API. |
+| **Spotify Client Secret** | `index.html` (fluxo *Client Credentials*) | Permite se passar pelo app. | **Regenerar o secret** e executar esse fluxo em um backend (ex.: Supabase Edge Function). Nunca no navegador. |
+| **Senha do portão** (`GATE_USER`/`GATE_PASS`) | `index.html` | A verificação é só no cliente — qualquer um lê no código-fonte e contorna. | Trocar por autenticação real (ex.: Supabase Auth com e-mail/senha e RLS por papel de administrador). |
+| **Chave do Last.fm** | `votar.html` | Baixo risco (apenas leitura). | Idealmente via proxy. |
+| **Chave `anon` do Supabase** | ambos | É pública por design, **mas** só é segura com **RLS bem configurado**. | Auditar as políticas das tabelas, principalmente `config`, `pedidos` e `banidos` (um aluno não deveria conseguir editar `config` ou desbanir a si mesmo). |
+
+Além disso:
+
+- Os segredos **permanecem no histórico do Git** mesmo se você apagá-los do arquivo. **Revogue/rotacione** em vez de só remover.
+- A restrição por **Wi-Fi da academia** compara o IP público informado pelo cliente e pode ser contornada — trate-a como conveniência, não como controle de segurança.
+- Os tokens do Spotify ficam em `localStorage`, expostos a qualquer XSS na página. Evite renderizar HTML vindo de usuários sem escapar (nomes de músicas, nomes de alunos, etc.).
+
+**Caminho ideal:** mover as chamadas que usam segredos (TTS, ElevenLabs, token de catálogo do Spotify) para **Supabase Edge Functions** (ou outro backend), lendo as chaves de variáveis de ambiente, e deixar no front-end apenas o que é realmente público.
+
+---
+
+## Solução de problemas
+
+| Sintoma | Causa provável | O que fazer |
+|---------|----------------|-------------|
+| Painel mostra "Nenhuma música tocando" | Spotify fechado ou sem dispositivo ativo. | Abra o Spotify no PC, dê play em algo e aguarde o polling. |
+| Erro **404** ao enfileirar | Nenhum dispositivo ativo. | Dê play no Spotify do computador da academia. |
+| Erro **401** | Token expirado. | O painel tenta renovar sozinho; se persistir, **Sair** e conectar de novo. |
+| Erro **403** ao enfileirar/alterar playlist | Restrição da API do Spotify para o app/conta. | Use `test-fila.html` para diagnosticar; verifique o modo de desenvolvimento do app e os usuários autorizados no Spotify Dashboard. |
+| Spot não toca / fica em silêncio | Arquivo `.mp3` não publicado ou nome errado. | Confirme o nome do arquivo e teste com ▶ no modal do spot. |
+| Spotify não retoma após spot | Aba em segundo plano ou conexão instável. | O painel tenta retomar automaticamente; mantenha a aba ativa. |
+| Áudio não toca ao abrir o painel | Navegadores exigem interação do usuário. | Clique em qualquer lugar da página uma vez. |
+| Aluno "travado" sem poder pedir | O pedido anterior nunca foi marcado como tocado (painel fechado). | Libera sozinho após 10 min. |
+| Aluno bloqueado por "Fora da Academia" | IP público diferente do cadastrado em `ip_academia`. | Conferir o IP atual da academia (pode mudar) em **Restrições**. |
+| Spots sumiram | Dados do navegador foram limpos. | Importe o último backup `.json`. |
+
+---
+
+## Roadmap sugerido
+
+- [ ] Remover segredos do front-end (Edge Functions) e rotacionar as chaves atuais.
+- [ ] Autenticação real para o painel (substituir o portão de senha).
+- [ ] Versionar o **schema SQL** e as **políticas RLS** do Supabase (`/supabase/migrations`).
+- [ ] Separar CSS/JS dos HTML em arquivos próprios para facilitar manutenção.
+- [ ] Mover os MP3 para uma pasta (`/audio`) ou storage dedicado.
+- [ ] Adicionar `.gitignore`, licença e testes.
+- [ ] Persistir spots/agendamentos no Supabase (hoje ficam só no navegador).
+
+---
+
+## Licença
+
+Projeto de uso interno da **Iron Jungle Academia**. Defina uma licença antes de abrir o código ao público.
