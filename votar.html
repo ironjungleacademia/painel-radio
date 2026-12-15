@@ -257,6 +257,7 @@ function chaveMusica(nome, artista) {
 let catalogToken = null;
 let allowedGenres = [];
 let bloquearRapBr = false;
+let bloquearPopBr = false;
 let generosBloqueados = [];
 let artistasBloqueados = [];
 let musicasBloqueadas = [];
@@ -429,6 +430,7 @@ async function carregarConfig() {
   allowedGenres = (map.generos_permitidos || '').split(',').map(g => g.trim().toLowerCase()).filter(Boolean);
   artistasBloqueados = (map.artistas_bloqueados || '').split(',').map(a => a.trim().toLowerCase()).filter(Boolean);
   bloquearRapBr = map.bloquear_rap_br === '1';
+  bloquearPopBr = map.bloquear_pop_br === '1';
   generosBloqueados = (map.generos_bloqueados || '').split(',').map(g => g.trim().toLowerCase()).filter(Boolean);
   musicasBloqueadas = (map.musicas_bloqueadas || '').split(',').map(m => m.trim().toLowerCase()).filter(Boolean);
 }
@@ -582,8 +584,12 @@ async function buscarMusica() {
       const ehBr = tagsTop.some(g => /(^|[^a-z0-9])(brazil|brazilian|brasil|brasileiro|brasileira|nacional|portuguese)([^a-z0-9]|$)/.test(g));
       const ehRap = tagsTop.some(g => /(^|[^a-z0-9])(rap|trap|hip[- ]?hop)([^a-z0-9]|$)/.test(g));
       const bloqueadoRapBr = bloquearRapBr && ehBr && ehRap;
+      // Pop brasileiro: tag de MPB / pop brasileiro, ou tag de pop (sem "rock") junto com tag de Brasil
+      const ehMpbOuPopBr = tagsTop.some(g => /(^|[^a-z0-9])mpb([^a-z0-9]|$)/.test(g) || /(brazilian|brasileir[oa]|nacional).*pop|pop.*(brazilian|brasileir[oa]|nacional)/.test(g));
+      const ehPopSemRock = tagsTop.some(g => /(^|[^a-z0-9])pop([^a-z0-9]|$)/.test(g) && !/rock/.test(g));
+      const bloqueadoPopBr = bloquearPopBr && (ehMpbOuPopBr || (ehBr && ehPopSemRock));
       const bloqueadoPorGenero = generosBloqueados.length > 0 && tagsTop.some(g => generosBloqueados.some(b => g.replace(/[^a-z0-9]/g, '').includes(b.replace(/[^a-z0-9]/g, ''))));
-      const permitido = permitidoPorGenero && !bloqueadoRapBr && !bloqueadoPorGenero && !bloqueadoPorNome && !bloqueadoPorMusica;
+      const permitido = permitidoPorGenero && !bloqueadoRapBr && !bloqueadoPopBr && !bloqueadoPorGenero && !bloqueadoPorNome && !bloqueadoPorMusica;
       return {
         id: t.id,
         nome: t.name,
@@ -1095,8 +1101,8 @@ initAuth();
   <button onclick="location.reload()" style="margin-left:12px;background:#0a0a0a;color:#C9A84C;border:none;border-radius:6px;padding:6px 14px;font-weight:700;cursor:pointer;font-family:inherit">Recarregar</button>
 </div>
 <script>
-const APP_VERSAO = '2.3';
-const APP_VERSAO_DATA = '01/12/2026';
+const APP_VERSAO = '2.4';
+const APP_VERSAO_DATA = '15/12/2026';
 
 (function () {
   document.querySelectorAll('.versao-app').forEach(el => { el.textContent = 'Versão ' + APP_VERSAO + ' · ' + APP_VERSAO_DATA; });

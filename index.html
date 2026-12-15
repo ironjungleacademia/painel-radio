@@ -2765,6 +2765,8 @@ async function renderRestricoes() {
   const ipAcademia = ipData?.valor || '';
   const { data: rapBrData } = await supabaseClient.from('config').select('valor').eq('chave', 'bloquear_rap_br').maybeSingle();
   const bloquearRapBr = rapBrData?.valor === '1';
+  const { data: popBrData } = await supabaseClient.from('config').select('valor').eq('chave', 'bloquear_pop_br').maybeSingle();
+  const bloquearPopBr = popBrData?.valor === '1';
   const limiteDislikes = limiteData?.valor || '';
   const agora = Date.now();
   const banidosAtivos = alunosBanidos.filter(b => new Date(b.banido_ate).getTime() > agora);
@@ -2825,6 +2827,13 @@ async function renderRestricoes() {
     <div style="font-size:13px;color:var(--text-dim);margin-bottom:14px">Bloqueia artistas que o Last.fm marca como rap, trap ou hip-hop e também como brasileiros. Artistas sem essas tags passam; para eles use a lista de Artistas Bloqueados.</div>
     <button class="btn ${bloquearRapBr ? 'btn-red' : 'btn-gold'} btn-sm" onclick="alternarRapBr(${bloquearRapBr ? 'false' : 'true'})">${bloquearRapBr ? 'Desativar bloqueio' : 'Ativar bloqueio'}</button>
     <span style="margin-left:10px;font-size:13px;color:var(--text-dim)">${bloquearRapBr ? '✅ Ativado' : 'Desativado'}</span>
+  </div>
+
+  <div class="card" style="margin-top:16px;margin-bottom:8px">
+    <div class="section-title" style="margin-bottom:4px">🇧🇷 Bloquear Pop Brasileiro</div>
+    <div style="font-size:13px;color:var(--text-dim);margin-bottom:14px">Bloqueia artistas que o Last.fm marca como MPB, pop brasileiro, ou como pop e brasileiros ao mesmo tempo. Pop internacional e rock brasileiro continuam liberados. Artistas sem essas tags passam; para eles use a lista de Artistas Bloqueados.</div>
+    <button class="btn ${bloquearPopBr ? 'btn-red' : 'btn-gold'} btn-sm" onclick="alternarPopBr(${bloquearPopBr ? 'false' : 'true'})">${bloquearPopBr ? 'Desativar bloqueio' : 'Ativar bloqueio'}</button>
+    <span style="margin-left:10px;font-size:13px;color:var(--text-dim)">${bloquearPopBr ? '✅ Ativado' : 'Desativado'}</span>
   </div>
 
   <div class="sep"></div>
@@ -2902,6 +2911,12 @@ async function salvarLimiteDislikes() {
   const valor = document.getElementById('limiteDislikesInput').value.trim();
   await supabaseClient.from('config').upsert([{ chave: 'limite_dislikes', valor: valor || '0' }]);
   showToast(valor && parseInt(valor) > 0 ? `✅ Música será pulada com ${valor} reações negativas` : '✅ Recurso desativado', 'success');
+}
+
+async function alternarPopBr(ativar) {
+  await supabaseClient.from('config').upsert([{ chave: 'bloquear_pop_br', valor: ativar ? '1' : '0' }]);
+  showToast(ativar ? '✅ Pop brasileiro bloqueado' : '✅ Bloqueio desativado', 'success');
+  renderRestricoes();
 }
 
 async function alternarRapBr(ativar) {
@@ -3224,8 +3239,8 @@ window.addEventListener('pageshow', (event) => {
   <button onclick="location.reload()" style="margin-left:12px;background:#0a0a0a;color:#C9A84C;border:none;border-radius:6px;padding:6px 14px;font-weight:700;cursor:pointer;font-family:inherit">Recarregar</button>
 </div>
 <script>
-const APP_VERSAO = '2.3';
-const APP_VERSAO_DATA = '01/12/2026';
+const APP_VERSAO = '2.4';
+const APP_VERSAO_DATA = '15/12/2026';
 
 (function () {
   document.querySelectorAll('.versao-app').forEach(el => { el.textContent = 'Versão ' + APP_VERSAO + ' · ' + APP_VERSAO_DATA; });
