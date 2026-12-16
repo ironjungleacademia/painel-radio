@@ -112,6 +112,7 @@ body{font-family:'Rajdhani',sans-serif;background:var(--black);color:var(--text)
 @keyframes eq{0%,100%{transform:scaleY(.4)}50%{transform:scaleY(1)}}
 
 .reacoes-row{display:flex;gap:8px;margin-bottom:18px}
+.aviso-reacao{font-size:13px;color:var(--text-dim);text-align:center;padding:10px 12px;margin-bottom:18px;background:var(--dark2);border:1px solid var(--dark4);border-radius:10px}
 .reacao-btn{flex:1;display:flex;align-items:center;justify-content:center;gap:6px;background:var(--dark3);border:1px solid var(--dark4);border-radius:10px;padding:9px;font-size:14px;font-weight:700;cursor:pointer;transition:all .2s;color:var(--text);font-family:'Rajdhani',sans-serif}
 .reacao-btn:hover{background:var(--dark4)}
 .reacao-btn.ativo-like{border-color:var(--green);color:var(--green);background:rgba(67,160,71,.1)}
@@ -825,7 +826,11 @@ async function carregarFila() {
     tocandoAtualId = info.tocando.id;
     tocandoAtualNome = info.tocando.nome;
     tocandoAtualArtista = info.tocando.artista;
-    const { likes, dislikes, meuVoto } = await carregarReacoes(info.tocando.id);
+    // 👍/👎 só em música pedida por aluno (com voto) — nunca em música que já era da playlist
+    const chaveTocando = chaveMusica(info.tocando.nome, info.tocando.artista);
+    const ehNativa = (info.nativas || []).includes(chaveTocando);
+    const pedidaPorAluno = !ehNativa && !!renderBadgePedido(info.tocando.nome, info.tocando.artista);
+    const { likes, dislikes, meuVoto } = pedidaPorAluno ? await carregarReacoes(info.tocando.id) : { likes: 0, dislikes: 0, meuVoto: null };
     cardEl.innerHTML = `
       <div class="now-card">
         ${info.tocando.capa ? `<img class="now-cover" src="${info.tocando.capa}">` : `<div class="now-cover" style="display:flex;align-items:center;justify-content:center">🎵</div>`}
@@ -836,10 +841,10 @@ async function carregarFila() {
         </div>
         ${renderBadgePedido(info.tocando.nome, info.tocando.artista) || '<div class="now-eq"><span></span><span></span><span></span></div>'}
       </div>
-      <div class="reacoes-row">
+      ${pedidaPorAluno ? `<div class="reacoes-row">
         <button class="reacao-btn ${meuVoto === 'like' ? 'ativo-like' : ''}" onclick="reagir('like')">👍 ${likes}</button>
         <button class="reacao-btn ${meuVoto === 'dislike' ? 'ativo-dislike' : ''}" onclick="reagir('dislike')">👎 ${dislikes}</button>
-      </div>`;
+      </div>` : `<div class="aviso-reacao">ℹ️ Música da playlist da academia — 👍/👎 só valem para músicas pedidas pelos alunos.</div>`}`;
   } else {
     tocandoAtualId = null;
     cardEl.innerHTML = '';
@@ -1101,8 +1106,8 @@ initAuth();
   <button onclick="location.reload()" style="margin-left:12px;background:#0a0a0a;color:#C9A84C;border:none;border-radius:6px;padding:6px 14px;font-weight:700;cursor:pointer;font-family:inherit">Recarregar</button>
 </div>
 <script>
-const APP_VERSAO = '2.4';
-const APP_VERSAO_DATA = '15/12/2026';
+const APP_VERSAO = '2.6';
+const APP_VERSAO_DATA = '16/12/2026';
 
 (function () {
   document.querySelectorAll('.versao-app').forEach(el => { el.textContent = 'Versão ' + APP_VERSAO + ' · ' + APP_VERSAO_DATA; });

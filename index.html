@@ -664,6 +664,20 @@ function lerPuxadas() {
 function salvarPuxadas(lista) {
   try { localStorage.setItem('ij_puxadas', JSON.stringify(lista)); } catch (e) {}
 }
+// Músicas que são da playlist da academia (não foram pedidas "do zero" por aluno).
+// Vão na fila pública para o votar.html esconder 👍/👎 nelas.
+function lerNativas() {
+  try {
+    const lista = JSON.parse(localStorage.getItem('ij_nativas') || '[]');
+    const limite = Date.now() - 40 * 60 * 1000;
+    return lista.filter(x => x && x.em > limite);
+  } catch (e) { return []; }
+}
+function marcarNativa(chave) {
+  const lista = lerNativas().filter(x => x.chave !== chave);
+  lista.push({ chave, em: Date.now() });
+  try { localStorage.setItem('ij_nativas', JSON.stringify(lista.slice(-30))); } catch (e) {}
+}
 function registrarPuxada(chave, trackId) {
   const lista = lerPuxadas().filter(p => p.chave !== chave);
   lista.push({ chave, id: trackId, em: Date.now(), tocou: false, tocouEm: 0 });
@@ -896,11 +910,13 @@ async function enviarPedidosParaFila(opcoes) {
     for (const g of ranking) {
       const chave = chaveMusica(g[0].musica_nome, g[0].artista_nome);
       if (jaEnviadosRecentemente.has(chave) || chavesImediatas.has(chave) || g.some(p => idsImediatos.has(p.spotify_track_id))) {
+        if (!jaEnviadosRecentemente.has(chave)) marcarNativa(chave); // já estava na playlist
         idsSoContabilizar.push(...g.map(p => p.id));
         continue;
       }
       const naPlaylist = fila.find(t => chaveTrack(t) === chave || g.some(p => p.spotify_track_id === t.id));
       if (naPlaylist) puxarInfo.set(g[0].id, { trackId: naPlaylist.id, chave });
+      if (naPlaylist) marcarNativa(chave);
       aEnviar.push(g);
     }
     if (idsSoContabilizar.length) {
@@ -992,7 +1008,7 @@ async function publicarFilaAtual() {
   }));
 
   await supabaseClient.from('config').upsert([
-    { chave: 'fila_publica', valor: JSON.stringify({ tocando, proximas, atualizado_em: new Date().toISOString() }) }
+    { chave: 'fila_publica', valor: JSON.stringify({ tocando, proximas, nativas: lerNativas().map(x => x.chave), atualizado_em: new Date().toISOString() }) }
   ]);
 }
 
@@ -3239,8 +3255,8 @@ window.addEventListener('pageshow', (event) => {
   <button onclick="location.reload()" style="margin-left:12px;background:#0a0a0a;color:#C9A84C;border:none;border-radius:6px;padding:6px 14px;font-weight:700;cursor:pointer;font-family:inherit">Recarregar</button>
 </div>
 <script>
-const APP_VERSAO = '2.4';
-const APP_VERSAO_DATA = '15/12/2026';
+const APP_VERSAO = '2.6';
+const APP_VERSAO_DATA = '16/12/2026';
 
 (function () {
   document.querySelectorAll('.versao-app').forEach(el => { el.textContent = 'Versão ' + APP_VERSAO + ' · ' + APP_VERSAO_DATA; });
