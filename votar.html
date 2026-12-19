@@ -573,7 +573,7 @@ async function buscarMusica() {
     // gênero de artista de forma confiável). Resultados ficam em cache no Supabase
     // para não estourar o limite de 2 consultas/segundo do Last.fm.
     atualizarEtapaBusca(1, 'feita', 'Busca no Spotify concluída', 35);
-    const nomesArtistas = [...new Set(tracks.map(t => (t.artists[0]?.name || '').trim()).filter(Boolean))];
+    const nomesArtistas = [...new Set(tracks.flatMap(t => t.artists.map(a => (a.name || '').trim())).filter(Boolean))];
     let genresByArtistName = {};
     atualizarEtapaBusca(2, 'ativa', 'Identificando o gênero dos artistas (0/' + nomesArtistas.length + ')', 40);
     let feitos = 0;
@@ -588,9 +588,13 @@ async function buscarMusica() {
       const nomeArtista = (t.artists[0]?.name || '').toLowerCase();
       const nomesTodosArtistas = t.artists.map(a => (a.name || '').toLowerCase());
       const nomeMusica = (t.name || '').toLowerCase();
-      const genres = genresByArtistName[nomeArtista] || [];
+      const generosPrimeiro = genresByArtistName[nomeArtista] || [];
       const bloqueadoPorNome = artistasBloqueados.some(a => nomesTodosArtistas.some(nome => nome.includes(a)));
       const bloqueadoPorMusica = musicasBloqueadas.some(m => nomeMusica.includes(m));
+      // Cada artista da música (principal e participações) precisa passar nas regras de gênero
+      const artistaOk = (nomeArt) => {
+      const genres = genresByArtistName[nomeArt] || [];
+      const nomeArtista = nomeArt;
       const tagsRuido = ['seen live','favorites','favourites','favorite','awesome','good','love','male vocalists','female vocalists','brazilian','brasil','usa','american','british'];
       const tagsUteis = genres.filter(g => !tagsRuido.includes(g.toLowerCase())).slice(0, 3);
       const casaGenero = (g, a) => g.toLowerCase().replace(/dancehall/g, 'reggae-hall').includes(a);
@@ -608,13 +612,15 @@ async function buscarMusica() {
       const bloqueadoPopBr = bloquearPopBr && !principalEhRock && (ehMpbOuPopBr || (ehBr && ehPopSemRock));
       const bloqueadoPorGenero = generosBloqueados.length > 0 && tagsTop.some(g => generosBloqueados.some(b => g.replace(/[^a-z0-9]/g, '').includes(b.replace(/[^a-z0-9]/g, ''))));
       const bloqueadoSemGenero = bloquearSemGenero && tagsUteis.length === 0 && !falhaConsultaGenero.has(nomeArtista);
-      const permitido = permitidoPorGenero && !bloqueadoSemGenero && !bloqueadoRapBr && !bloqueadoPopBr && !bloqueadoPorGenero && !bloqueadoPorNome && !bloqueadoPorMusica;
+      return permitidoPorGenero && !bloqueadoSemGenero && !bloqueadoRapBr && !bloqueadoPopBr && !bloqueadoPorGenero;
+      };
+      const permitido = !bloqueadoPorNome && !bloqueadoPorMusica && nomesTodosArtistas.every(artistaOk);
       return {
         id: t.id,
         nome: t.name,
         artista: t.artists.map(a => a.name).join(', '),
         capa: t.album?.images?.[2]?.url || t.album?.images?.[0]?.url || '',
-        genero: genres[0] || '',
+        genero: generosPrimeiro[0] || '',
         permitido
       };
     }).filter(t => t.permitido);
@@ -1124,7 +1130,7 @@ initAuth();
   <button onclick="location.reload()" style="margin-left:12px;background:#0a0a0a;color:#C9A84C;border:none;border-radius:6px;padding:6px 14px;font-weight:700;cursor:pointer;font-family:inherit">Recarregar</button>
 </div>
 <script>
-const APP_VERSAO = '3.0';
+const APP_VERSAO = '3.1';
 const APP_VERSAO_DATA = '19/12/2026';
 
 (function () {
