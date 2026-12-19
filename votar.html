@@ -499,7 +499,9 @@ async function obterGenerosArtista(nomeArtista) {
     const res = await fetch(`https://ws.audioscrobbler.com/2.0/?method=artist.gettoptags&artist=${encodeURIComponent(nomeArtista)}&autocorrect=1&api_key=${LASTFM_API_KEY}&format=json`);
     const data = await res.json();
     // Erro do Last.fm (limite de uso, instabilidade...): não grava no cache e não conta como "sem gênero"
-    if (!res.ok || data.error) { falhaConsultaGenero.add(chave); return doCache || []; }
+    // Erro 6 = "artista não encontrado": o Last.fm não conhece o artista, ou seja, sem gênero (não é falha)
+    if (data.error && data.error !== 6) { falhaConsultaGenero.add(chave); return doCache || []; }
+    if (!res.ok && !data.error) { falhaConsultaGenero.add(chave); return doCache || []; }
     const tags = (data.toptags?.tag || []).map(t => t.name.toLowerCase());
 
     // Salva no cache (mesmo se vier vazio, para não perguntar de novo o tempo todo)
@@ -1122,7 +1124,7 @@ initAuth();
   <button onclick="location.reload()" style="margin-left:12px;background:#0a0a0a;color:#C9A84C;border:none;border-radius:6px;padding:6px 14px;font-weight:700;cursor:pointer;font-family:inherit">Recarregar</button>
 </div>
 <script>
-const APP_VERSAO = '2.9';
+const APP_VERSAO = '3.0';
 const APP_VERSAO_DATA = '19/12/2026';
 
 (function () {
