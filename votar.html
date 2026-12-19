@@ -475,8 +475,11 @@ async function verificarStatusVotacao() {
 let ultimosResultados = [];
 
 // ── GÊNERO DO ARTISTA (Last.fm, com cache no Supabase) ──────────────────────
+const falhaConsultaGenero = new Set();   // artistas cuja consulta ao Last.fm falhou (não bloquear por "sem gênero")
+const reconsultadosVazios = new Set();   // vazios do cache já reconsultados nesta sessão
 async function obterGenerosArtista(nomeArtista) {
   const chave = nomeArtista.toLowerCase();
+  falhaConsultaGenero.delete(chave);
 
   // 1. Tenta achar no cache do Supabase primeiro (evita bater no limite do Last.fm)
   const { data: cache } = await supabaseClient
@@ -484,19 +487,27 @@ async function obterGenerosArtista(nomeArtista) {
     .select('generos')
     .eq('artista', chave)
     .maybeSingle();
-  if (cache) return (cache.generos || '').split(',').filter(Boolean);
+  const doCache = cache ? (cache.generos || '').split(',').filter(Boolean) : null;
+  // Cache com tags: usa. Cache vazio: pergunta de novo ao Last.fm (uma vez por sessão),
+  // porque vazio pode ter sido falha passada e não falta real de tags.
+  if (doCache && doCache.length > 0) return doCache;
+  if (doCache && reconsultadosVazios.has(chave)) return doCache;
+  reconsultadosVazios.add(chave);
 
   // 2. Não tinha no cache — consulta o Last.fm
   try {
-    const res = await fetch(`https://ws.audioscrobbler.com/2.0/?method=artist.gettoptags&artist=${encodeURIComponent(nomeArtista)}&api_key=${LASTFM_API_KEY}&format=json`);
+    const res = await fetch(`https://ws.audioscrobbler.com/2.0/?method=artist.gettoptags&artist=${encodeURIComponent(nomeArtista)}&autocorrect=1&api_key=${LASTFM_API_KEY}&format=json`);
     const data = await res.json();
+    // Erro do Last.fm (limite de uso, instabilidade...): não grava no cache e não conta como "sem gênero"
+    if (!res.ok || data.error) { falhaConsultaGenero.add(chave); return doCache || []; }
     const tags = (data.toptags?.tag || []).map(t => t.name.toLowerCase());
 
     // Salva no cache (mesmo se vier vazio, para não perguntar de novo o tempo todo)
     await supabaseClient.from('genero_cache').upsert([{ artista: chave, generos: tags.join(',') }]);
     return tags;
   } catch (e) {
-    return [];
+    falhaConsultaGenero.add(chave);
+    return doCache || [];
   }
 }
 
@@ -592,7 +603,7 @@ async function buscarMusica() {
       const ehPopSemRock = tagsTop.some(g => /(^|[^a-z0-9])pop([^a-z0-9]|$)/.test(g) && !/rock/.test(g));
       const bloqueadoPopBr = bloquearPopBr && (ehMpbOuPopBr || (ehBr && ehPopSemRock));
       const bloqueadoPorGenero = generosBloqueados.length > 0 && tagsTop.some(g => generosBloqueados.some(b => g.replace(/[^a-z0-9]/g, '').includes(b.replace(/[^a-z0-9]/g, ''))));
-      const bloqueadoSemGenero = bloquearSemGenero && tagsUteis.length === 0;
+      const bloqueadoSemGenero = bloquearSemGenero && tagsUteis.length === 0 && !falhaConsultaGenero.has(nomeArtista);
       const permitido = permitidoPorGenero && !bloqueadoSemGenero && !bloqueadoRapBr && !bloqueadoPopBr && !bloqueadoPorGenero && !bloqueadoPorNome && !bloqueadoPorMusica;
       return {
         id: t.id,
@@ -1109,7 +1120,7 @@ initAuth();
   <button onclick="location.reload()" style="margin-left:12px;background:#0a0a0a;color:#C9A84C;border:none;border-radius:6px;padding:6px 14px;font-weight:700;cursor:pointer;font-family:inherit">Recarregar</button>
 </div>
 <script>
-const APP_VERSAO = '2.7';
+const APP_VERSAO = '2.8';
 const APP_VERSAO_DATA = '18/12/2026';
 
 (function () {
