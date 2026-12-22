@@ -394,8 +394,9 @@ async function verificarBanimento() {
 // ── EXIGIR WI-FI DA ACADEMIA ──────────────────────────────────────────────────
 async function verificarWifiAcademia() {
   const { data } = await supabaseClient.from('config').select('valor').eq('chave', 'ip_academia').maybeSingle();
-  const ipAcademia = data?.valor?.trim();
-  if (!ipAcademia) return false; // sem IP configurado — não bloqueia ninguém
+  // Aceita mais de um IP, separados por vírgula, espaço ou quebra de linha
+  const ipsPermitidos = (data?.valor || '').split(/[\s,;]+/).map(x => x.trim()).filter(Boolean);
+  if (ipsPermitidos.length === 0) return false; // sem IP configurado — não bloqueia ninguém
 
   let meuIp = null;
   try {
@@ -406,7 +407,7 @@ async function verificarWifiAcademia() {
     return false; // não conseguiu checar — libera por segurança, em vez de travar todo mundo
   }
 
-  if (meuIp === ipAcademia) return false;
+  if (ipsPermitidos.includes(meuIp)) return false;
 
   document.querySelector('.content').innerHTML = `
     <div class="page-title">Fora da Academia</div>
@@ -1138,7 +1139,7 @@ initAuth();
   <button onclick="location.reload()" style="margin-left:12px;background:#0a0a0a;color:#C9A84C;border:none;border-radius:6px;padding:6px 14px;font-weight:700;cursor:pointer;font-family:inherit">Recarregar</button>
 </div>
 <script>
-const APP_VERSAO = '3.3';
+const APP_VERSAO = '3.4';
 const APP_VERSAO_DATA = '22/12/2026';
 
 (function () {

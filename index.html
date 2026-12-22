@@ -2865,9 +2865,9 @@ async function renderRestricoes() {
   <div style="font-family:'Bebas Neue',sans-serif;font-size:22px;letter-spacing:3px;color:var(--gold);margin-bottom:6px">📶 ACESSO SÓ PELO WI-FI</div>
   <div class="card" style="margin-bottom:24px">
     <div class="section-title" style="margin-bottom:4px">IP da Internet da Academia</div>
-    <div style="font-size:13px;color:var(--text-dim);margin-bottom:14px">Só quem estiver conectado nessa internet consegue pedir música no <code>votar.html</code>. Descubra o IP em <a href="https://whatismyipaddress.com" target="_blank" style="color:var(--gold)">whatismyipaddress.com</a> usando um aparelho ligado no Wi-Fi da academia. Deixe vazio para desativar essa restrição.</div>
-    <div style="display:flex;gap:8px;max-width:320px">
-      <input id="ipAcademiaInput" placeholder="Ex: 191.7.55.55" value="${ipAcademia}">
+    <div style="font-size:13px;color:var(--text-dim);margin-bottom:14px">Só quem estiver conectado nessa internet consegue pedir música no <code>votar.html</code>. Descubra o IP em <a href="https://whatismyipaddress.com" target="_blank" style="color:var(--gold)">whatismyipaddress.com</a> usando um aparelho ligado no Wi-Fi da academia. Deixe vazio para desativar essa restrição. Para liberar mais de um IP, separe por vírgula.</div>
+    <div style="display:flex;gap:8px;max-width:460px">
+      <input id="ipAcademiaInput" placeholder="Ex: 191.7.55.55, 177.10.20.30" value="${ipAcademia}">
       <button class="btn btn-gold btn-sm" onclick="salvarIpAcademia()">Salvar</button>
     </div>
   </div>
@@ -3270,7 +3270,7 @@ window.addEventListener('pageshow', (event) => {
   <button onclick="location.reload()" style="margin-left:12px;background:#0a0a0a;color:#C9A84C;border:none;border-radius:6px;padding:6px 14px;font-weight:700;cursor:pointer;font-family:inherit">Recarregar</button>
 </div>
 <script>
-const APP_VERSAO = '3.3';
+const APP_VERSAO = '3.4';
 const APP_VERSAO_DATA = '22/12/2026';
 
 (function () {
