@@ -595,10 +595,13 @@ async function buscarMusica() {
       const artistaOk = (nomeArt) => {
       const genres = genresByArtistName[nomeArt] || [];
       const nomeArtista = nomeArt;
-      const tagsRuido = ['seen live','favorites','favourites','favorite','awesome','good','love','male vocalists','female vocalists','brazilian','brasil','usa','american','british'];
+      const tagsRuido = ['seen live','favorites','favourites','favorite','awesome','good','love','male vocalists','female vocalists','brazilian','brazil','brasil','usa','american','british'];
       const tagsUteis = genres.filter(g => !tagsRuido.includes(g.toLowerCase())).slice(0, 3);
       const casaGenero = (g, a) => g.toLowerCase().replace(/dancehall/g, 'reggae-hall').includes(a);
-      const tagCasa = g => allowedGenres.some(a => casaGenero(g, a));
+      // Subgêneros eletrônicos (house, techno, trance...) contam como "electronic"/"dance" quando um deles está permitido
+      const eletronicoPermitido = allowedGenres.some(a => a.includes('electronic') || a.includes('electro') || a.includes('dance') || a.includes('edm'));
+      const subEletronico = g => /(^|[^a-z0-9])(house|techno|trance|edm|dubstep|drum and bass|drum n bass|electro|eletronic[ao]?)([^a-z0-9]|$)/.test(g.toLowerCase());
+      const tagCasa = g => allowedGenres.some(a => casaGenero(g, a)) || (eletronicoPermitido && subEletronico(g));
       const permitidoPorGenero = tagsUteis.length === 0 || tagCasa(tagsUteis[0]) || tagsUteis.slice(0, 3).filter(tagCasa).length >= 2;
       const tagsTop = genres.slice(0, 6).map(g => g.toLowerCase());
       const ehBr = tagsTop.some(g => /(^|[^a-z0-9])(brazil|brazilian|brasil|brasileiro|brasileira|nacional|portuguese)([^a-z0-9]|$)/.test(g));
@@ -610,7 +613,8 @@ async function buscarMusica() {
       // Se a tag principal é de rock/metal/punk/hardcore, a banda é de rock (ex.: Charlie Brown Jr tem "pop" só como tag secundária)
       const principalEhRock = tagsUteis.length > 0 && /rock|metal|punk|hardcore|grunge/.test(tagsUteis[0].toLowerCase());
       const bloqueadoPopBr = bloquearPopBr && !principalEhRock && (ehMpbOuPopBr || (ehBr && ehPopSemRock));
-      const bloqueadoPorGenero = generosBloqueados.length > 0 && tagsTop.some(g => generosBloqueados.some(b => g.replace(/[^a-z0-9]/g, '').includes(b.replace(/[^a-z0-9]/g, ''))));
+      // Gêneros bloqueados valem para as 3 primeiras tags úteis (ex.: "g-funk" na 6ª tag do Dr. Dre não bloqueia rap)
+      const bloqueadoPorGenero = generosBloqueados.length > 0 && tagsUteis.map(g => g.toLowerCase()).some(g => generosBloqueados.some(b => g.replace(/[^a-z0-9]/g, '').includes(b.replace(/[^a-z0-9]/g, ''))));
       const bloqueadoSemGenero = bloquearSemGenero && tagsUteis.length === 0 && !falhaConsultaGenero.has(nomeArtista);
       return permitidoPorGenero && !bloqueadoSemGenero && !bloqueadoRapBr && !bloqueadoPopBr && !bloqueadoPorGenero;
       };
@@ -1130,8 +1134,8 @@ initAuth();
   <button onclick="location.reload()" style="margin-left:12px;background:#0a0a0a;color:#C9A84C;border:none;border-radius:6px;padding:6px 14px;font-weight:700;cursor:pointer;font-family:inherit">Recarregar</button>
 </div>
 <script>
-const APP_VERSAO = '3.1';
-const APP_VERSAO_DATA = '19/12/2026';
+const APP_VERSAO = '3.2';
+const APP_VERSAO_DATA = '22/12/2026';
 
 (function () {
   document.querySelectorAll('.versao-app').forEach(el => { el.textContent = 'Versão ' + APP_VERSAO + ' · ' + APP_VERSAO_DATA; });
