@@ -551,17 +551,21 @@ async function buscarMusica() {
     // Fazemos 2 buscas em sequência (offset 0 e 10) para ter mais candidatos
     // antes do filtro de gênero, já que boa parte é descartada nesse filtro.
     let tracks = [];
-    for (const offset of [0, 10]) {
-      const res = await fetch(`https://api.spotify.com/v1/search?q=${encodeURIComponent(q)}&type=track&market=BR&limit=10&offset=${offset}`, {
+    // 4 páginas em paralelo (40 candidatos): artistas com muitas músicas, como System of a Down,
+    // tinham faixas ficando de fora dos 20 primeiros resultados.
+    const paginas = await Promise.all([0, 10, 20, 30].map(offset =>
+      fetch(`https://api.spotify.com/v1/search?q=${encodeURIComponent(q)}&type=track&market=BR&limit=10&offset=${offset}`, {
         headers: { 'Authorization': 'Bearer ' + catalogToken }
-      });
-      if (res.status === 401) {
-        catalogToken = null;
-        showToast('⚠️ Sistema indisponível no momento. Peça para religarem o painel da recepção.', 'error');
-        document.getElementById('resultsList').innerHTML = '';
-        return;
-      }
-      if (!res.ok) break;
+      }).catch(() => null)
+    ));
+    if (paginas.some(r => r && r.status === 401)) {
+      catalogToken = null;
+      showToast('⚠️ Sistema indisponível no momento. Peça para religarem o painel da recepção.', 'error');
+      document.getElementById('resultsList').innerHTML = '';
+      return;
+    }
+    for (const res of paginas) {
+      if (!res || !res.ok) continue;
       const data = await res.json();
       tracks = tracks.concat(data.tracks?.items || []);
     }
@@ -1134,7 +1138,7 @@ initAuth();
   <button onclick="location.reload()" style="margin-left:12px;background:#0a0a0a;color:#C9A84C;border:none;border-radius:6px;padding:6px 14px;font-weight:700;cursor:pointer;font-family:inherit">Recarregar</button>
 </div>
 <script>
-const APP_VERSAO = '3.2';
+const APP_VERSAO = '3.3';
 const APP_VERSAO_DATA = '22/12/2026';
 
 (function () {

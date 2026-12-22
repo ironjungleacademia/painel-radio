@@ -328,6 +328,16 @@ Antes de publicar uma mudança na lógica da fila, rode os [testes](#testes).
 
 | Versão | Data | Mudanças |
 |--------|------|----------|
+| 2.4 | 15/12/2026 | Novo botão "Bloquear Pop Brasileiro" em Restrições de Conteúdo (chave `bloquear_pop_br` na tabela `config`): bloqueia artistas com tag de MPB / pop brasileiro, ou de pop (sem rock) junto com tag de Brasil. |
+| 2.5 | 16/12/2026 | 👍/👎 agora só aparecem em música pedida por aluno. Músicas que já eram da playlist (mesmo que alguém tenha clicado em "+ Pedir") não têm mais like/dislike. O painel marca essas músicas e publica a lista na fila pública (`nativas`). |
+| 2.6 | 16/12/2026 | Aviso para o aluno quando a música tocando é da playlist: "👍/👎 só valem para músicas pedidas pelos alunos". |
+| 2.7 | 18/12/2026 | Novo botão "Bloquear Artistas Sem Gênero" em Restrições de Conteúdo (chave `bloquear_sem_genero` na tabela `config`, desligado por padrão): bloqueia artistas sem nenhuma tag útil no Last.fm. |
+| 2.8 | 18/12/2026 | Correção: artista com gênero vazio no cache (ex.: Charlie Brown Jr) agora é consultado de novo no Last.fm; erros do Last.fm não são mais gravados como "sem gênero" e não bloqueiam; busca com autocorreção do nome. |
+| 2.9 | 19/12/2026 | Correção no bloqueio de Pop Brasileiro: banda cuja tag principal é rock/metal/punk/hardcore não é mais bloqueada só por ter "pop" como tag secundária (ex.: Charlie Brown Jr). |
+| 3.0 | 19/12/2026 | Correção: artista que o Last.fm não conhece (erro "artista não encontrado") agora conta como sem gênero e é barrado pelo bloqueio de artistas sem gênero. Só erros reais (limite de uso, instabilidade) continuam liberando. |
+| 3.1 | 19/12/2026 | Filtro de gênero agora confere todos os artistas da música (principal e participações): se algum for barrado, a música não aparece na busca. |
+| 3.2 | 22/12/2026 | Ajustes no filtro de gênero: house/techno/trance/edm contam como eletrônico quando "electronic" ou "dance" está permitido; "brazil" passa a ser tag de ruído; Gêneros Bloqueados valem só para as 3 primeiras tags úteis (evita barrar rap por "g-funk" em tag secundária). |
+| 3.3 | 22/12/2026 | A busca no Spotify agora traz 40 resultados (4 páginas em paralelo) em vez de 20, para músicas de artistas com muitas faixas não ficarem de fora antes do filtro de gênero. |
 | 2.3 | 01/12/2026 | Junta a 2.2 com a mudança publicada pelo site do GitHub no mesmo dia: a votada que está mais à frente na playlist é "puxada para frente" com a mesma faixa da playlist, a lista de repetições a pular fica salva no navegador (vale mesmo depois de recarregar o painel), detecção de música reiniciada e leitura da música atual pelo relógio do Worker (não desacelera com a aba em segundo plano). |
 | 2.2 | 01/12/2026 | Correção do atraso das músicas votadas: envio aos 30 s finais (15 s se o primeiro voto chega dentro da janela), música votada que estava mais à frente na playlist passa a ser enfileirada, envio antes de pulos (⏭/🚫/👎), resgate nos primeiros 12 s, pedido de música que já tocou volta a concorrer. Versão visível e aviso de atualização nas duas páginas. |
 | 2.1 | — | Versão anterior (sem registro de mudanças). |
