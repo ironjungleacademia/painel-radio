@@ -474,6 +474,7 @@ async function verificarStatusVotacao() {
 
 // ── BUSCA NO SPOTIFY (catálogo) ─────────────────────────────────────────────
 let ultimosResultados = [];
+let buscandoAgora = false; // enquanto a busca roda, nada pode redesenhar a lista (evita o falso "nenhuma música")
 
 // ── GÊNERO DO ARTISTA (Last.fm, com cache no Supabase) ──────────────────────
 const falhaConsultaGenero = new Set();   // artistas cuja consulta ao Last.fm falhou (não bloquear por "sem gênero")
@@ -545,6 +546,7 @@ async function buscarMusica() {
   }
   const btn = document.getElementById('searchBtn');
   btn.disabled = true; btn.innerHTML = '<span class="spinner"></span>';
+  buscandoAgora = true;
   mostrarProgressoBusca();
 
   try {
@@ -653,16 +655,19 @@ async function buscarMusica() {
 
     atualizarEtapaBusca(3, 'feita', 'Votos conferidos', 100);
     await new Promise(r => setTimeout(r, 250));
+    buscandoAgora = false;
     renderizarResultados(ultimosResultados);
   } catch (e) {
     showToast('❌ Erro ao buscar músicas', 'error');
     document.getElementById('resultsList').innerHTML = '';
   } finally {
+    buscandoAgora = false;
     btn.disabled = false; btn.textContent = '🔍';
   }
 }
 
 function renderizarResultados(tracks) {
+  if (buscandoAgora) return; // a busca está em andamento: a animação de progresso fica na tela
   const el = document.getElementById('resultsList');
   if (!tracks || tracks.length === 0) {
     el.innerHTML = document.getElementById('searchInput').value.trim()
@@ -1140,8 +1145,8 @@ initAuth();
   <button onclick="location.reload()" style="margin-left:12px;background:#0a0a0a;color:#C9A84C;border:none;border-radius:6px;padding:6px 14px;font-weight:700;cursor:pointer;font-family:inherit">Recarregar</button>
 </div>
 <script>
-const APP_VERSAO = '3.5';
-const APP_VERSAO_DATA = '22/12/2026';
+const APP_VERSAO = '3.6';
+const APP_VERSAO_DATA = '23/12/2026';
 
 (function () {
   document.querySelectorAll('.versao-app').forEach(el => { el.textContent = 'Versão ' + APP_VERSAO + ' · ' + APP_VERSAO_DATA; });
