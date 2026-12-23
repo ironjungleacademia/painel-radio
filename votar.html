@@ -253,7 +253,17 @@ let tocandoAtualArtista = null;
 // Chave usada para agrupar votos pelo NOME da música + artista, ignorando
 // de qual álbum/versão específica cada voto veio na Spotify.
 function chaveMusica(nome, artista) {
-  return (nome || '').trim().toLowerCase() + '|' + (artista || '').trim().toLowerCase();
+  // Ignora sufixos de relançamento (ex.: "- Remastered 1996", "- 2011 Remaster", "(Mono)", "- Single Version"),
+  // para que a mesma música de álbuns/relançamentos diferentes some os votos.
+  // Versões realmente diferentes (live, remix, acoustic...) continuam separadas.
+  const limpo = (nome || '').toLowerCase()
+    .replace(/\s*[-–—]\s*(\d{4}\s+)?(digital\s+)?remaster(ed)?(\s+(version|edition))?(\s+\d{4})?\s*$/i, '')
+    .replace(/\s*[-–—]\s*(mono|stereo)(\s+(version|mix))?\s*$/i, '')
+    .replace(/\s*[-–—]\s*(single|album|original|radio)\s+(version|edit)\s*$/i, '')
+    .replace(/\s*[\(\[]\s*(\d{4}\s+)?(digital\s+)?remaster(ed)?(\s+(version|edition))?(\s+\d{4})?\s*[\)\]]\s*$/i, '')
+    .replace(/\s*[\(\[]\s*(mono|stereo|single version|album version|original version|radio edit)\s*[\)\]]\s*$/i, '')
+    .trim();
+  return limpo + '|' + (artista || '').trim().toLowerCase();
 }
 let catalogToken = null;
 let allowedGenres = [];
@@ -556,8 +566,14 @@ async function buscarMusica() {
     let tracks = [];
     // 4 páginas em paralelo (40 candidatos): artistas com muitas músicas, como System of a Down,
     // tinham faixas ficando de fora dos 20 primeiros resultados.
-    const paginas = await Promise.all([0, 10, 20, 30].map(offset =>
-      fetch(`https://api.spotify.com/v1/search?q=${encodeURIComponent(q)}&type=track&market=BR&limit=10&offset=${offset}`, {
+    const buscas = [
+      ...[0, 10, 20, 30].map(offset => ({ query: q, offset })),
+      // Busca por artista: quando o texto é o nome de um artista (ex.: "dire straits"),
+      // traz as músicas dele em vez de covers e coletâneas de outros artistas
+      ...[0, 10].map(offset => ({ query: 'artist:"' + q.replace(/"/g, '') + '"', offset }))
+    ];
+    const paginas = await Promise.all(buscas.map(b =>
+      fetch(`https://api.spotify.com/v1/search?q=${encodeURIComponent(b.query)}&type=track&market=BR&limit=10&offset=${b.offset}`, {
         headers: { 'Authorization': 'Bearer ' + catalogToken }
       }).catch(() => null)
     ));
@@ -1145,7 +1161,7 @@ initAuth();
   <button onclick="location.reload()" style="margin-left:12px;background:#0a0a0a;color:#C9A84C;border:none;border-radius:6px;padding:6px 14px;font-weight:700;cursor:pointer;font-family:inherit">Recarregar</button>
 </div>
 <script>
-const APP_VERSAO = '3.6';
+const APP_VERSAO = '3.8';
 const APP_VERSAO_DATA = '23/12/2026';
 
 (function () {
